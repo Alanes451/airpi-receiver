@@ -591,7 +591,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-AirPi") != "1" or not self._host_ok():
             return self._send(403, {"error": "forbidden"})
         try:
-            n = min(int(self.headers.get("Content-Length", "0")), 4096)
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= n <= 4096:
+                return self._send(400, {"error": "bad length"})
             data = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return self._send(400, {"error": "bad json"})

@@ -388,7 +388,7 @@ def main():
             except Exception as e:
                 ok, detail = True, f"check error: {e}"
             prev = fails[name]
-            fails[name] = 0 if ok else prev + 1
+            fails[name] = 0 if ok or warm else prev + 1   # don't count while warming up, so no repair step is skipped
             results[name] = {"ok": ok, "detail": detail, "fails": fails[name]}
             if ok and prev >= 2:
                 log(f"OK again: {name} ({detail})")

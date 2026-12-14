@@ -281,14 +281,6 @@ def main():
     if errors:
         print(json.dumps({"ok": False, "errors": errors}, ensure_ascii=False))
         return 1
-    old = read(SETTINGS)
-    if old:
-        try:  # keep an existing topic (load() pre-fills a random one only for new installs)
-            t = json.loads(old).get("ntfy_topic")
-            if t and TOPIC_RE.match(t):
-                s["ntfy_topic"] = t
-        except ValueError:
-            pass
     # write back the normalised settings (including the generated topic)
     # (readable only by root and the web page: it contains the ntfy topic, which works like a password)
     write_if_changed(SETTINGS, json.dumps(s, ensure_ascii=False, indent=1) + "\n", 0o640, "airpi")
