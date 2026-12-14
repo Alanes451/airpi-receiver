@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver – print a translated message: airpi-msg KEY [name=value ...]  (used by the shell scripts)."""
+import sys
+sys.path.insert(0, "/usr/local/lib/airpi")
+from i18n import tr  # noqa: E402
+
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
+print(tr(sys.argv[1], **dict(a.split("=", 1) for a in sys.argv[2:] if "=" in a)))

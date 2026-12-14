@@ -1,0 +1,112 @@
+#!/bin/bash
+# AirPi Receiver – Wi-Fi watchdog. Every 20 s it pings the gateway; on an outage it escalates:
+#  ~1 min  -> reconnect the NetworkManager Wi-Fi profile
+#  ~3 min  -> reload the Wi-Fi driver (brcmfmac)
+#  ~10 min -> reboot the Pi (at most once per 6 h, shared with airpi-guard)
+# Every 15 min it logs the link status (signal, undervoltage) to the journal for diagnosis.
+# Notifications via ntfy (airpi-notify): Wi-Fi recovered, undervoltage, crashed audio services.
+# Does nothing while a network cable is plugged in.
+IFACE=wlan0
+STATE=/var/lib/airpi
+fails=0; last_report=0; fail_start=0; last_uv=0; uv_prev=0; last_svc=0
+declare -A NR LAST_SVC_NOTE
+# services to report crashes of: only the components chosen during installation
+SVC_UNITS="airpi-arbiter airpi-web $(python3 -I -c 'import sys; sys.path.insert(0, "/usr/local/lib/airpi")
+from common import FEATURE_UNITS, features
+f = features(); print(" ".join(u for k, us in FEATURE_UNITS.items() if f[k] for u in us))' 2>/dev/null)"
+notify() { /usr/local/bin/airpi-notify "$@" >/dev/null 2>&1 & }
+M() { /usr/local/bin/airpi-msg "$@"; }        # translated message (AIRPI_LANG)
+log() { echo "$*"; }
+
+# undervoltage: report when it starts (at most once per 30 min)
+check_power() {
+  local t; t=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2); [ -z "$t" ] && return
+  local uv=$(( t & 1 ))
+  if [ $uv -eq 1 ] && [ $uv_prev -eq 0 ]; then
+    log "UNDERVOLTAGE ($t)"
+    if [ $(( now - last_uv )) -gt 1800 ]; then
+      notify power "$(M uv_title)" "$(M uv_msg t="throttled=$t")" 4 warning
+      last_uv=$now
+    fi
+  fi
+  uv_prev=$uv
+}
+
+# crashed services: systemd restarts them (Restart=always), we only report it (once per 10 min per service)
+check_services() {
+  local u n
+  for u in $SVC_UNITS; do
+    n=$(systemctl show -p NRestarts --value "$u" 2>/dev/null); n=${n:-0}
+    if [ -n "${NR[$u]}" ] && [ "$n" -gt "${NR[$u]}" ]; then
+      log "service $u crashed and was restarted (NRestarts=$n)"
+      if [ $(( now - ${LAST_SVC_NOTE[$u]:-0} )) -gt 600 ]; then
+        notify service "$(M svc_title u="$u")" "$(M svc_msg u="$u" n="$n")" 3 warning
+        LAST_SVC_NOTE[$u]=$now
+      fi
+    fi
+    NR[$u]=$n
+  done
+}
+
+wifi_conn() { nmcli -t -f NAME,TYPE con show | awk -F: '$2=="802-11-wireless"{print $1; exit}'; }
+gw() { ip -4 route show default dev "$IFACE" 2>/dev/null | awk '{print $3; exit}'; }
+eth_up() { ip -4 route show default 2>/dev/null | grep -v "dev $IFACE" | grep -q .; }
+
+report() {
+  local sig thr
+  sig="$(iw dev $IFACE link 2>/dev/null | awk '/signal|tx bitrate|freq/{printf "%s ", $0}')"
+  thr="$(vcgencmd get_throttled 2>/dev/null)"
+  log "status: ${sig:-not connected} | $thr | power_save=$(iw dev $IFACE get power_save 2>/dev/null | awk '{print $3}')"
+}
+
+log "Wi-Fi watchdog started"
+while sleep 20; do
+  now=$(date +%s)
+  if [ $((now - last_report)) -ge 900 ]; then report; last_report=$now; fi
+  check_power
+  if [ $((now - last_svc)) -ge 60 ]; then check_services; last_svc=$now; fi
+
+  # no Wi-Fi interface, or a cable is plugged in -> nothing to guard
+  [ -d /sys/class/net/$IFACE ] || continue
+  if eth_up; then fails=0; continue; fi
+
+  g="$(gw)"
+  if [ -n "$g" ] && ping -c2 -W2 -q "$g" >/dev/null 2>&1; then
+    if [ $fails -ge 3 ]; then
+      log "Wi-Fi OK again (after $fails failed checks)"; report
+      mins=$(( (now - fail_start + 59) / 60 ))
+      notify wifi "$(M wifi_title)" "$(M wifi_msg m="$mins")" 3 white_check_mark
+    fi
+    fails=0; continue
+  fi
+  [ $fails -eq 0 ] && fail_start=$now
+  fails=$((fails + 1))
+  log "check failed ($fails), gateway='${g:-none}'"
+
+  case $fails in
+    3|6)
+      log "action: power_save off + nmcli con up"
+      iw dev $IFACE set power_save off 2>/dev/null
+      c="$(wifi_conn)"; [ -n "$c" ] && timeout 60 nmcli con up "$c" 2>&1 | head -2
+      ;;
+    9|18)
+      log "action: reloading the Wi-Fi driver (brcmfmac)"
+      modprobe -r brcmfmac_cyw brcmfmac 2>&1; sleep 3; modprobe brcmfmac 2>&1
+      sleep 15
+      iw dev $IFACE set power_save off 2>/dev/null
+      ;;
+    30)
+      up=$(cut -d. -f1 /proc/uptime)
+      # at most one reboot per 6 h, shared with airpi-guard (newest of both reboot marks)
+      last=$(stat -c %Y $STATE/last-wifi-reboot $STATE/last-guard-reboot 2>/dev/null | sort -n | tail -1); last=${last:-0}
+      if [ "$up" -gt 900 ] && [ $((now - last)) -gt 21600 ]; then
+        log "action: Wi-Fi down for 10 min -> REBOOT"
+        mkdir -p $STATE; echo "$now" > $STATE/last-wifi-reboot; sync
+        systemctl reboot
+      else
+        log "reboot skipped (uptime ${up}s, last watchdog reboot $((now - last))s ago)"
+      fi
+      ;;
+  esac
+  [ $fails -gt 30 ] && [ $((fails % 15)) -eq 0 ] && { c="$(wifi_conn)"; [ -n "$c" ] && timeout 60 nmcli con up "$c" >/dev/null 2>&1; }
+done

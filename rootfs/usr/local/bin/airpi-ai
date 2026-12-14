@@ -1,0 +1,40 @@
+#!/bin/bash
+# AirPi Receiver – start the optional AI helper (Claude Code or Codex) in the AirPi workspace.
+#   airpi-ai            start the installed helper (asks if both are installed)
+#   airpi-ai claude     start Claude Code
+#   airpi-ai codex      start Codex (logs in first if needed)
+# The helper reads ~/airpi-assistant/CLAUDE.md / AGENTS.md, so it knows this device.
+# You log in with your own account; nothing is shared with the AirPi Receiver project.
+W="$HOME/airpi-assistant"
+export PATH="$HOME/.local/bin:$PATH"
+have() { command -v "$1" >/dev/null 2>&1; }
+
+pick="${1:-}"
+if [ -z "$pick" ]; then
+  if have claude && have codex; then
+    echo "1) Claude Code   2) Codex"; read -r -p "> " n
+    case "$n" in 2) pick=codex ;; *) pick=claude ;; esac
+  elif have claude; then pick=claude
+  elif have codex; then pick=codex
+  else
+    echo "No AI helper is installed. Install one with:  sudo airpi-install-ai claude   (or: codex)"
+    exit 1
+  fi
+fi
+mkdir -p "$W" && cd "$W" || exit 1
+
+case "$pick" in
+  claude)
+    have claude || { echo "Claude Code is not installed:  sudo airpi-install-ai claude"; exit 1; }
+    echo "Starting Claude Code. First time: choose a login method and open the link it shows on your phone or computer."
+    exec claude ;;
+  codex)
+    have codex || { echo "Codex is not installed:  sudo airpi-install-ai codex"; exit 1; }
+    if ! codex login status >/dev/null 2>&1; then
+      echo "Log in to Codex: open the link below on your phone or computer and enter the code."
+      echo "(If it fails, enable \"device code login\" in ChatGPT → Settings → Security, then run airpi-ai again.)"
+      codex login --device-auth || exit 1
+    fi
+    exec codex ;;
+  *) echo "Usage: airpi-ai [claude|codex]"; exit 2 ;;
+esac

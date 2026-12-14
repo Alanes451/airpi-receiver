@@ -1,0 +1,17 @@
+[Unit]
+Description=AirPi Receiver - Bluetooth volume (phone/web -> ALSA, one-way, no feedback loop)
+After=bluealsa.service bluealsa-aplay.service
+PartOf=bluealsa.service
+StartLimitIntervalSec=0
+
+[Service]
+User=airpi
+Group=airpi
+SupplementaryGroups=audio
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/airpi-bt-volume
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=bluealsa.service

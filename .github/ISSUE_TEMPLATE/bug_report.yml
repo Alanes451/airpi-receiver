@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks! Please **remove private data** (Wi-Fi names, IP/MAC addresses, ntfy topic) from logs before posting."
+  - type: input
+    id: pi
+    attributes: {label: Raspberry Pi model and power supply, placeholder: "Pi 4B, official 5.1 V / 3 A"}
+    validations: {required: true}
+  - type: input
+    id: os
+    attributes: {label: Raspberry Pi OS version and AirPi Receiver version, placeholder: "trixie 64-bit, AirPi 1.0.0 (see the web page footer)"}
+  - type: dropdown
+    id: source
+    attributes:
+      label: Which part?
+      multiple: true
+      options: [Installer, AirPlay, Spotify, Bluetooth, Web page, Wi-Fi, Notifications, AI helper, Other]
+  - type: textarea
+    id: what
+    attributes: {label: What happened, and what did you expect?}
+    validations: {required: true}
+  - type: textarea
+    id: health
+    attributes: {label: Output of `sudo airpi-health`, render: text}

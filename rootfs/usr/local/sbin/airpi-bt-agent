@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+"""AirPi Receiver – Bluetooth agent.
+Pairing without a PIN (Just Works); every paired device is automatically marked as trusted
+(-> it reconnects by itself); keeps the adapter discoverable and pairable under the device name.
+Visibility can be turned off with the file /var/lib/airpi/web/bt-hidden (known devices still connect)."""
+import os, sys, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+
+NAME = os.environ.get("AIRPI_NAME", "AirPi")
+AGENT_PATH = "/airpi/agent"
+HIDDEN_FLAG = "/var/lib/airpi/web/bt-hidden"
+BUS = None
+
+def log(*a): print(*a, flush=True)
+
+def trust(path):
+    try:
+        props = dbus.Interface(BUS.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+        if not props.Get("org.bluez.Device1", "Trusted"):
+            props.Set("org.bluez.Device1", "Trusted", dbus.Boolean(True))
+            log("trusted:", props.Get("org.bluez.Device1", "Alias"), path)
+    except dbus.DBusException as e:
+        log("trust failed:", path, e)
+
+class Agent(dbus.service.Object):
+    I = "org.bluez.Agent1"
+    @dbus.service.method(I, in_signature="", out_signature="")
+    def Release(self): pass
+    @dbus.service.method(I, in_signature="os", out_signature="")
+    def AuthorizeService(self, device, uuid): trust(device)
+    @dbus.service.method(I, in_signature="o", out_signature="s")
+    def RequestPinCode(self, device): trust(device); return "0000"
+    @dbus.service.method(I, in_signature="o", out_signature="u")
+    def RequestPasskey(self, device): trust(device); return dbus.UInt32(0)
+    @dbus.service.method(I, in_signature="ouq", out_signature="")
+    def DisplayPasskey(self, device, passkey, entered): pass
+    @dbus.service.method(I, in_signature="os", out_signature="")
+    def DisplayPinCode(self, device, pincode): pass
+    @dbus.service.method(I, in_signature="ou", out_signature="")
+    def RequestConfirmation(self, device, passkey): trust(device)
+    @dbus.service.method(I, in_signature="o", out_signature="")
+    def RequestAuthorization(self, device): trust(device)
+    @dbus.service.method(I, in_signature="", out_signature="")
+    def Cancel(self): pass
+
+def adapter_path():
+    om = dbus.Interface(BUS.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+    for path, ifaces in om.GetManagedObjects().items():
+        if "org.bluez.Adapter1" in ifaces:
+            return path
+    return None
+
+def setup_adapter():
+    path = adapter_path()
+    if not path:
+        log("no Bluetooth adapter found"); return True  # try again
+    p = dbus.Interface(BUS.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+    A = "org.bluez.Adapter1"
+    visible = not os.path.exists(HIDDEN_FLAG)
+    try:
+        if not p.Get(A, "Powered"): p.Set(A, "Powered", dbus.Boolean(True))
+        if p.Get(A, "Alias") != NAME: p.Set(A, "Alias", NAME)
+        if p.Get(A, "DiscoverableTimeout") != 0: p.Set(A, "DiscoverableTimeout", dbus.UInt32(0))
+        if p.Get(A, "PairableTimeout") != 0: p.Set(A, "PairableTimeout", dbus.UInt32(0))
+        if bool(p.Get(A, "Pairable")) != visible: p.Set(A, "Pairable", dbus.Boolean(visible))
+        if bool(p.Get(A, "Discoverable")) != visible: p.Set(A, "Discoverable", dbus.Boolean(visible))
+    except dbus.DBusException as e:
+        log("adapter setup failed:", e)
+    return True  # periodic (power on after rfkill, visibility changes)
+
+def on_props(iface, changed, invalidated, path=None):
+    if iface == "org.bluez.Device1" and (changed.get("Paired") or changed.get("Bonded")):
+        trust(path)
+    if iface == "org.bluez.Device1" and "Connected" in changed:
+        log("connected" if changed["Connected"] else "disconnected", path)
+
+def main():
+    global BUS
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    BUS = dbus.SystemBus()
+    Agent(BUS, AGENT_PATH)
+    mgr = dbus.Interface(BUS.get_object("org.bluez", "/org/bluez"), "org.bluez.AgentManager1")
+    mgr.RegisterAgent(AGENT_PATH, "NoInputNoOutput")
+    mgr.RequestDefaultAgent(AGENT_PATH)
+    BUS.add_signal_receiver(on_props, dbus_interface="org.freedesktop.DBus.Properties",
+                            signal_name="PropertiesChanged", path_keyword="path")
+    # already paired devices -> trusted
+    om = dbus.Interface(BUS.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+    for path, ifaces in om.GetManagedObjects().items():
+        d = ifaces.get("org.bluez.Device1")
+        if d and d.get("Paired"): trust(path)
+    setup_adapter()
+    GLib.timeout_add_seconds(15, setup_adapter)
+    log("agent running (NoInputNoOutput), name:", NAME)
+    GLib.MainLoop().run()
+
+if __name__ == "__main__":
+    main()

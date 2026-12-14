@@ -1,0 +1,13 @@
+[Unit]
+Description=AirPi Receiver - Wi-Fi watchdog
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+EnvironmentFile=-/etc/default/airpi
+ExecStart=/usr/local/sbin/airpi-wifi-watchdog
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

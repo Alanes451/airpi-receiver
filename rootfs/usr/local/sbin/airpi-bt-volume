@@ -1,0 +1,83 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver – Bluetooth volume (one-way, no feedback loop).
+
+bluealsa runs with native A2DP volume (--a2dp-volume): the PCM volume equals the phone's AVRCP absolute volume.
+The phone (volume buttons) and the web UI (bluealsa-cli volume) change the same value; this daemon only copies it
+to the ALSA softvol control "Bluetooth" (chain btjack -> btvol -> jack). It never reads the mixer back, so there is
+no loop (bluealsa-aplay --volume=mixer oscillated because of rounding: 25,000 changes in 90 s)."""
+import math, subprocess, sys
+import dbus
+import dbus.mainloop.glib
+from gi.repository import GLib
+
+CARD, CONTROL = "Headphones", "Bluetooth"
+last = None
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def level_of(vol):
+    """bluealsa Volume (uint16: MSB left, LSB right channel; or a byte array) -> (level 0–127, muted)."""
+    if isinstance(vol, (list, tuple, dbus.Array)):
+        b = [int(x) for x in vol] or [127]
+    else:
+        v = int(vol)
+        b = [(v >> 8) & 0xFF, v & 0xFF]
+    lv = max(x & 0x7F for x in b)
+    mute = all(x & 0x80 for x in b)
+    return lv, mute
+
+
+def apply(vol, why):
+    global last
+    lv, mute = level_of(vol)
+    key = (lv, mute)
+    if key == last:
+        return
+    last = key
+    if mute or lv == 0:
+        args = ["0%"]
+        db = "muted"
+    else:
+        d = max(-50.0, 10 * math.log2(lv / 127))      # same curve as bluealsa (−10 dB = half loudness)
+        args = [f"{d:.2f}dB"]
+        db = f"{d:.1f} dB"
+    r = subprocess.run(["amixer", "-q", "-c", CARD, "sset", CONTROL, "--", *args], capture_output=True, text=True)
+    log(f"Bluetooth volume {lv}/127 -> {db} ({why})" + (f" ERROR: {r.stderr.strip()}" if r.returncode else ""))
+
+
+def is_bt_source(path):
+    return str(path).endswith("/a2dpsnk/source")
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+
+    def on_props(iface, changed, invalidated, path=None):
+        if iface == "org.bluealsa.PCM1" and is_bt_source(path) and "Volume" in changed:
+            apply(changed["Volume"], "change")
+
+    def on_added(path, ifaces):
+        props = ifaces.get("org.bluealsa.PCM1", {})
+        if is_bt_source(path) and "Volume" in props:
+            apply(props["Volume"], "connect")
+
+    bus.add_signal_receiver(on_props, signal_name="PropertiesChanged", dbus_interface="org.freedesktop.DBus.Properties",
+                            bus_name="org.bluealsa", path_keyword="path")
+    bus.add_signal_receiver(on_added, signal_name="InterfacesAdded", dbus_interface="org.freedesktop.DBus.ObjectManager",
+                            bus_name="org.bluealsa")
+    try:  # initial state
+        om = dbus.Interface(bus.get_object("org.bluealsa", "/org/bluealsa"), "org.freedesktop.DBus.ObjectManager")
+        for path, ifaces in om.GetManagedObjects().items():
+            on_added(path, ifaces)
+    except dbus.DBusException as e:
+        log("bluealsa not running yet:", e.get_dbus_name())
+    log("Bluetooth volume: phone/web -> ALSA control 'Bluetooth' (one-way)")
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,50 @@
+#!/bin/bash
+# AirPi Receiver – install the optional AI helper for a user.
+#   sudo airpi-install-ai claude [USER]     Claude Code (Anthropic) – official installer from claude.ai
+#   sudo airpi-install-ai codex  [USER]     Codex (OpenAI / ChatGPT) – npm package @openai/codex
+#   sudo airpi-install-ai remove [USER]     remove the workspace and the limited sudo rule (not the AI tools)
+# USER defaults to the user who ran sudo. Afterwards that user runs `airpi-ai` and logs in with their own account.
+# The helper gets a workspace ~/airpi-assistant with instructions about this device (CLAUDE.md / AGENTS.md)
+# and may run a few AirPi commands without a password (health check, apply settings, restart audio services).
+set -euo pipefail
+what="${1:-}"; U="${2:-${SUDO_USER:-}}"
+[ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
+[ -n "$U" ] && [ "$U" != root ] && id "$U" >/dev/null 2>&1 || { echo "Give a normal user name: sudo airpi-install-ai $what USER"; exit 1; }
+H=$(getent passwd "$U" | cut -d: -f6)
+W="$H/airpi-assistant"
+SUDOERS=/etc/sudoers.d/airpi-ai
+
+case "$what" in
+  claude)
+    echo "Installing Claude Code for $U ..."
+    sudo -u "$U" -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash' || { echo "Claude Code installation failed."; exit 1; }
+    ;;
+  codex)
+    echo "Installing Codex ..."
+    export DEBIAN_FRONTEND=noninteractive
+    command -v npm >/dev/null || apt-get install -y -q --no-install-recommends nodejs npm >/dev/null \
+      || { echo "Installing Node.js failed."; exit 1; }
+    npm install -g --no-fund --no-audit @openai/codex >/dev/null || { echo "Codex installation failed."; exit 1; }
+    ;;
+  remove)
+    rm -f "$SUDOERS"; rm -rf "$W"; echo "AI helper workspace removed (Claude Code / Codex themselves stay installed)."; exit 0 ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+
+# workspace with instructions (the instructions are updated, the owner's NOTES.md is kept)
+install -d -o "$U" -g "$(id -gn "$U")" "$W"
+for f in CLAUDE.md AGENTS.md; do install -o "$U" -g "$(id -gn "$U")" -m 0644 /opt/airpi/assistant/CLAUDE.md "$W/$f"; done
+[ -f "$W/NOTES.md" ] || { printf '# Notes – changes made with the AI helper\n\n' > "$W/NOTES.md"; chown "$U:" "$W/NOTES.md"; }
+# read logs without sudo
+usermod -aG systemd-journal,adm "$U" 2>/dev/null || true
+# a few safe AirPi commands without a password (no shells, no pagers)
+UNITS="airpi-web airpi-arbiter airpi-guard airpi-wifi-watchdog airpi-bt-agent airpi-bt-idle airpi-bt-volume nqptp shairport-sync raspotify bluetooth bluealsa bluealsa-aplay avahi-daemon"
+T=$(mktemp)
+{
+  echo "# AirPi Receiver – limited rights for the AI helper of $U (remove: sudo airpi-install-ai remove)"
+  printf '%s ALL=(root) NOPASSWD: /usr/local/bin/airpi-health, /usr/local/sbin/airpi-apply ""' "$U"
+  for u in $UNITS; do printf ', /usr/bin/systemctl restart %s' "$u"; done
+  echo
+} > "$T"
+visudo -cqf "$T" && install -m 0440 "$T" "$SUDOERS"; rm -f "$T"
+echo "Done. Log in as $U and run:  airpi-ai"

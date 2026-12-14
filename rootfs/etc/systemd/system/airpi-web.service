@@ -1,0 +1,19 @@
+[Unit]
+Description=AirPi Receiver - web status and control (port 80)
+After=network.target bluetooth.service shairport-sync.service
+
+[Service]
+User=airpi
+Group=airpi
+SupplementaryGroups=audio video bluetooth
+ExecStart=/usr/bin/python3 -I /opt/airpi/web/server.py
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Nice=5
+Restart=always
+RestartSec=3
+PrivateTmp=true
+ProtectHome=true
+# (no ProtectSystem: the root helpers started through sudo inherit this mount namespace and must write /etc)
+
+[Install]
+WantedBy=multi-user.target

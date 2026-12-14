@@ -1,0 +1,18 @@
+#!/bin/bash
+# AirPi Receiver – boot report. Waits until the device has settled (~90 s after boot),
+# runs airpi-health, keeps the result in /run/airpi/health-boot.txt and (if enabled on the
+# web page) sends a short notification to your phone via ntfy, in the configured language.
+M() { /usr/local/bin/airpi-msg "$@"; }
+up=$(cut -d. -f1 /proc/uptime)
+[ "$up" -lt 90 ] && sleep $((90 - up))
+out=$(/usr/local/bin/airpi-health 2>&1); rc=$?
+printf '%s\n' "$out" > /run/airpi/health-boot.txt
+echo "$out" | tail -n 12
+if [ $rc -eq 0 ]; then
+  result="$(M boot_ok)"; prio=3; tag=white_check_mark
+else
+  result="$(M boot_bad)
+$(echo "$out" | sed -n 's/^ - /• /p' | head -8)"; prio=4; tag=warning
+fi
+/usr/local/bin/airpi-notify boot "$(M boot_title)" "$(M boot_started t="$(uptime -s)") $result" "$prio" "$tag" >/dev/null 2>&1
+exit 0

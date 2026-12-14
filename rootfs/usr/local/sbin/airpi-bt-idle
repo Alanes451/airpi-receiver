@@ -1,0 +1,122 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver – Bluetooth idle guard.
+A phone that connects (e.g. automatically when you come home) but plays nothing within BT_IDLE_GRACE s
+is disconnected – so its notification sounds and videos don't end up on the speakers by accident.
+While something plays it stays connected; after playback ends it is disconnected after BT_IDLE_AFTER_PLAY s
+of silence. A device that reconnects within 10 min of being disconnected (probably on purpose) gets BT_IDLE_REGRACE s."""
+import os, time
+import dbus
+
+GRACE = int(os.environ.get("BT_IDLE_GRACE", "30"))
+REGRACE = int(os.environ.get("BT_IDLE_REGRACE", "120"))
+AFTER_PLAY = int(os.environ.get("BT_IDLE_AFTER_PLAY", "300"))
+POLL = 2
+
+# Bluetooth level meter (/usr/local/lib/airpi/bt-meter behind bluealsa-aplay): phones often stream
+# digital silence after connecting, so "A2DP active" does not mean that anything is playing.
+METER_HB, METER_SOUND = "/run/airpi/bt-meter", "/run/airpi/bt-sound"
+
+
+def _age(p):
+    try:
+        return time.time() - os.stat(p).st_mtime
+    except OSError:
+        return 1e9
+
+
+def bt_sounding():
+    """True/False from the meter; None if the meter is not running (then the A2DP state is used)."""
+    if _age(METER_HB) > 3:
+        return None
+    return _age(METER_SOUND) < 2.5
+
+
+MIN_PLAY_POLLS = 2          # at least ~2–4 s of sound counts as "playing" (not a short beep)
+bus = None
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def objects():
+    global bus
+    try:
+        if bus is None:
+            bus = dbus.SystemBus()
+        return dbus.Interface(bus.get_object("org.bluez", "/"),
+                              "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
+    except Exception:
+        bus = None
+        return {}
+
+
+def main():
+    if os.environ.get("BT_IDLE_ENABLED", "1") != "1":
+        log("Bluetooth idle guard disabled (BT_IDLE_ENABLED=0)")
+        while True:
+            time.sleep(3600)
+    log(f"Bluetooth idle guard running: {GRACE} s without sound after connecting, {AFTER_PLAY or '∞'} s of silence after playback")
+    state, kicked = {}, {}
+    meter_warned = False
+    stream_since = {}
+    while True:
+        now = time.time()
+        objs = objects()
+        connected = {str(p): str(i["org.bluez.Device1"].get("Alias", "?")) for p, i in objs.items()
+                     if "org.bluez.Device1" in i and i["org.bluez.Device1"].get("Connected")}
+        streaming = {str(t["Device"]) for _, i in objs.items()
+                     if (t := i.get("org.bluez.MediaTransport1")) and str(t.get("State")) in ("active", "pending")}
+        for d in streaming:
+            stream_since.setdefault(d, now)
+        for d in list(stream_since):
+            if d not in streaming:
+                del stream_since[d]
+        snd = bt_sounding()
+        if snd is None:
+            # the meter starts 1–2 s after the stream; if it is still not running after 10 s, the stream itself counts
+            active = {d for d in streaming if now - stream_since[d] >= 10}
+            if active and not meter_warned:
+                log("level meter not running – counting the A2DP stream as playing")
+                meter_warned = True
+        else:
+            active = streaming if snd else set()
+        # AVRCP "playing" counts only together with a stream (otherwise the phone plays somewhere else)
+        active |= {d for p, i in objs.items()
+                   if (m := i.get("org.bluez.MediaPlayer1")) and str(m.get("Status")) == "playing"
+                   and (d := str(p).rsplit("/", 1)[0]) in streaming}
+        for dev, name in connected.items():
+            st = state.get(dev)
+            if st is None:
+                grace = REGRACE if now - kicked.get(dev, 0) < 600 else GRACE
+                st = state[dev] = {"since": now, "streak": 0, "played": False, "last": now, "grace": grace}
+                log(f"connected: {name} (will disconnect if nothing plays within {grace} s)")
+            if dev in active:
+                st["streak"] += 1
+                st["last"] = now
+                if st["streak"] >= MIN_PLAY_POLLS and not st["played"]:
+                    st["played"] = True
+                    log(f"playing: {name} – stays connected")
+                continue
+            st["streak"] = 0
+            reason = None
+            if not st["played"] and now - st["since"] >= st["grace"]:
+                reason = f"nothing played for {st['grace']} s after connecting"
+            elif st["played"] and AFTER_PLAY and now - st["last"] >= AFTER_PLAY:
+                reason = f"{AFTER_PLAY} s of silence after playback"
+            if reason:
+                try:
+                    dbus.Interface(bus.get_object("org.bluez", dev), "org.bluez.Device1").Disconnect()
+                    log(f"disconnecting {name}: {reason}")
+                    kicked[dev] = now
+                except Exception as e:
+                    log(f"disconnecting {name} failed: {e}")
+                    st["since"] = now          # try again later
+        for dev in list(state):
+            if dev not in connected:
+                del state[dev]
+        time.sleep(POLL)
+
+
+if __name__ == "__main__":
+    main()

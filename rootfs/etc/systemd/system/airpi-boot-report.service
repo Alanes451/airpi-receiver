@@ -1,0 +1,12 @@
+[Unit]
+Description=AirPi Receiver - boot report (health check + optional phone notification)
+After=network-online.target airpi-guard.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/airpi
+ExecStart=/usr/local/sbin/airpi-boot-report
+
+[Install]
+WantedBy=multi-user.target

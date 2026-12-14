@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver: librespot --onevent hook -> /run/raspotify/state.json (what Spotify is playing, for the web UI)."""
+import json, os, time
+P = "/run/raspotify/state.json"
+e = os.environ
+ev = e.get("PLAYER_EVENT", "")
+try:
+    with open(P) as f: s = json.load(f)
+except Exception:
+    s = {}
+if ev == "track_changed":
+    s.update(title=e.get("NAME", ""), artist=", ".join(filter(None, e.get("ARTISTS", e.get("SHOW_NAME", "")).split("\n"))),
+             album=e.get("ALBUM", ""), cover=(e.get("COVERS", "").split("\n") or [""])[0],
+             duration_ms=int(e.get("DURATION_MS", "0") or 0))
+elif ev in ("playing", "paused"):
+    s.update(state=ev, position_ms=int(e.get("POSITION_MS", "0") or 0), pos_ts=time.time())
+elif ev in ("stopped", "session_disconnected", "unavailable"):
+    s.update(state="stopped")
+elif ev == "session_client_changed":
+    s.update(client=e.get("CLIENT_NAME", ""))
+elif ev == "volume_changed":
+    s.update(volume=round(int(e.get("VOLUME", "0") or 0) * 100 / 65535))
+else:
+    raise SystemExit(0)
+s["event"], s["ts"] = ev, time.time()
+tmp = P + ".tmp"
+with open(tmp, "w") as f: json.dump(s, f)
+os.chmod(tmp, 0o644)
+os.replace(tmp, P)

@@ -1,0 +1,13 @@
+[Unit]
+Description=AirPi Receiver - source arbiter (one source at a time, newest wins)
+After=bluetooth.service shairport-sync.service raspotify.service
+
+[Service]
+EnvironmentFile=-/etc/default/airpi
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/airpi-arbiter
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

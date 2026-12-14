@@ -1,0 +1,15 @@
+[Unit]
+Description=AirPi Receiver - Bluetooth idle guard (disconnects phones that play nothing)
+After=bluetooth.service
+PartOf=bluetooth.service
+
+[Service]
+User=airpi
+Group=airpi
+EnvironmentFile=-/etc/default/airpi
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/airpi-bt-idle
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=bluetooth.service

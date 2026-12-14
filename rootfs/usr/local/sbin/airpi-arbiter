@@ -1,0 +1,165 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver – source arbiter: only one source plays at a time, the newest one wins.
+When a new source starts playing, the others are stopped:
+  AirPlay   -> restart shairport-sync (the sender sees a disconnect)
+  Spotify   -> restart raspotify (the Spotify app stops playing on this device)
+  Bluetooth -> AVRCP pause on the phone; if that does not work within 4 s -> disconnect
+Detection: AirPlay = shairport hook (/run/airpi/airplay.state), Spotify = /run/raspotify/state.json,
+           Bluetooth = A2DP stream with real sound (level meter) for at least ARBITER_BT_MIN_SECONDS."""
+import json, os, subprocess, time
+import dbus
+
+POLL = 1.0
+COOLDOWN = 8                    # s – ignore a stopped source for a while (it is restarting)
+BT_MIN = float(os.environ.get("ARBITER_BT_MIN_SECONDS", "3"))
+ENABLED = os.environ.get("ARBITER_ENABLED", "1") == "1"
+AP_STATE = "/run/airpi/airplay.state"
+SP_STATE = "/run/raspotify/state.json"
+NAMES = {"airplay": "AirPlay", "spotify": "Spotify", "bluetooth": "Bluetooth"}
+bus = None
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def objects():
+    global bus
+    try:
+        if bus is None:
+            bus = dbus.SystemBus()
+        om = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+        return om.GetManagedObjects()
+    except Exception:
+        bus = None
+        return {}
+
+
+# Bluetooth level meter (/usr/local/lib/airpi/bt-meter behind bluealsa-aplay): phones often stream
+# digital silence after connecting, so "A2DP active" does not mean that anything is playing.
+METER_HB, METER_SOUND = "/run/airpi/bt-meter", "/run/airpi/bt-sound"
+
+
+def _age(p):
+    try:
+        return time.time() - os.stat(p).st_mtime
+    except OSError:
+        return 1e9
+
+
+def bt_sounding():
+    """True/False from the meter; None if the meter is not running (then the A2DP state is used)."""
+    if _age(METER_HB) > 3:
+        return None
+    return _age(METER_SOUND) < 2.5
+
+
+_stream_since = None
+
+
+def bt_active(objs):
+    """Devices (D-Bus paths) currently sending real sound (not just silence).
+    The meter starts 1–2 s after the stream; if it is still not running after 10 s, the stream itself counts."""
+    global _stream_since
+    devs = {str(t["Device"]) for _, ifs in objs.items()
+            if (t := ifs.get("org.bluez.MediaTransport1")) and str(t.get("State")) == "active"}
+    if not devs:
+        _stream_since = None
+        return set()
+    _stream_since = _stream_since or time.time()
+    snd = bt_sounding()
+    if snd is None:
+        return devs if time.time() - _stream_since >= 10 else set()
+    return devs if snd else set()
+
+
+def airplay_playing():
+    try:
+        with open(AP_STATE) as f:
+            return f.read().strip() == "playing"
+    except OSError:
+        return False
+
+
+def spotify_playing():
+    try:
+        with open(SP_STATE) as f:
+            return json.load(f).get("state") == "playing"
+    except Exception:
+        return False
+
+
+def stop_airplay():
+    try:
+        os.remove(AP_STATE)
+    except OSError:
+        pass
+    subprocess.run(["systemctl", "restart", "shairport-sync"], timeout=60)
+
+
+def stop_spotify():
+    subprocess.run(["systemctl", "restart", "raspotify"], timeout=60)
+
+
+def stop_bluetooth(devs):
+    objs = objects()
+    for dev in devs:
+        for path, ifs in objs.items():
+            if "org.bluez.MediaPlayer1" in ifs and str(path).startswith(dev + "/"):
+                try:
+                    dbus.Interface(bus.get_object("org.bluez", path), "org.bluez.MediaPlayer1").Pause()
+                    log("  BT pause:", dev)
+                except Exception as e:
+                    log("  BT pause failed:", e)
+    for _ in range(8):                       # wait up to 4 s for the phone to stop streaming
+        time.sleep(0.5)
+        if not (bt_active(objects()) & set(devs)):
+            return
+    for dev in bt_active(objects()) & set(devs):
+        try:
+            dbus.Interface(bus.get_object("org.bluez", dev), "org.bluez.Device1").Disconnect()
+            log("  BT disconnected (pause did not work):", dev)
+        except Exception as e:
+            log("  BT disconnect failed:", e)
+
+
+def main():
+    if not ENABLED:
+        log("arbiter disabled (ARBITER_ENABLED=0)")
+        while True:
+            time.sleep(3600)
+    log(f"arbiter running (Bluetooth counts after {BT_MIN:g} s)")
+    prev = dict.fromkeys(NAMES, False)
+    quiet_until = dict.fromkeys(NAMES, 0.0)
+    bt_since = None
+    while True:
+        now = time.time()
+        devs = bt_active(objects())
+        if devs:
+            bt_since = bt_since or now
+        else:
+            bt_since = None
+        cur = {"airplay": airplay_playing(), "spotify": spotify_playing(),
+               "bluetooth": bool(devs) and now - bt_since >= BT_MIN}
+        for k in NAMES:
+            if now < quiet_until[k]:
+                cur[k] = False
+        rising = [k for k in NAMES if cur[k] and not prev[k]]
+        if rising:
+            winner = rising[-1]
+            losers = [k for k in NAMES if k != winner and cur[k]]
+            if losers:
+                log(f"{NAMES[winner]} started playing -> stopping: {', '.join(NAMES[l] for l in losers)}")
+            for l in losers:
+                try:
+                    {"airplay": stop_airplay, "spotify": stop_spotify}.get(l, lambda: stop_bluetooth(devs))()
+                except Exception as e:
+                    log(f"  stopping {NAMES[l]} failed: {e}")
+                quiet_until[l] = time.time() + COOLDOWN
+                cur[l] = False
+        prev = cur
+        time.sleep(POLL)
+
+
+if __name__ == "__main__":
+    main()

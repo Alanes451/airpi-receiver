@@ -1,0 +1,15 @@
+[Unit]
+Description=AirPi Receiver - Bluetooth agent (pairing without PIN, auto-trust)
+After=bluetooth.service
+Requires=bluetooth.service
+PartOf=bluetooth.service
+
+[Service]
+EnvironmentFile=-/etc/default/airpi
+ExecStartPre=-/usr/sbin/rfkill unblock bluetooth
+ExecStart=/usr/bin/python3 /usr/local/sbin/airpi-bt-agent
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=bluetooth.service

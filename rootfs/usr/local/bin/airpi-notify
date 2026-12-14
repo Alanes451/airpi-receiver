@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver – push notification to your phone via ntfy (https://ntfy.sh, or your own server).
+Usage: airpi-notify EVENT TITLE MESSAGE [priority 1-5] [tags]
+EVENT: boot | wifi | power | service | test   (test is sent even when notifications are off)
+Settings: /etc/default/airpi (NTFY_*, NOTIFY_*), change them in the web UI."""
+import re, socket, subprocess, sys, time, urllib.parse, urllib.request
+
+
+def conf():
+    c = {}
+    try:
+        for line in open("/etc/default/airpi", encoding="utf-8"):
+            m = re.match(r'^([A-Z_]+)=("?)(.*)\2\s*$', line.strip())
+            if m:
+                c[m.group(1)] = m.group(3)
+    except OSError:
+        pass
+    return c
+
+
+def main(argv):
+    if len(argv) < 4:
+        print(__doc__)
+        return 2
+    event, title, msg = argv[1], argv[2], argv[3]
+    prio = argv[4] if len(argv) > 4 else "3"
+    tags = argv[5] if len(argv) > 5 else "radio"
+    c = conf()
+    if event != "test":
+        if c.get("NTFY_ENABLED") != "1" or c.get(f"NOTIFY_{event.upper()}", "1") != "1":
+            return 0
+    url, topic = c.get("NTFY_URL", "https://ntfy.sh").rstrip("/"), c.get("NTFY_TOPIC", "")
+    if not topic:
+        print("NTFY_TOPIC is not set")
+        return 1
+    ip = (subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split() or [""])[0]
+    q = {"title": f'{c.get("AIRPI_NAME", "AirPi")}: {title}', "priority": prio, "tags": tags}
+    if ip:
+        q["click"] = f"http://{ip}/"
+    req = urllib.request.Request(f"{url}/{urllib.parse.quote(topic)}?{urllib.parse.urlencode(q)}",
+                                 data=msg.encode("utf-8"), method="POST")
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                print(f"sent ({r.status})")
+                return 0
+        except Exception as e:
+            err = e
+            time.sleep(5)
+    print(f"sending failed: {err}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

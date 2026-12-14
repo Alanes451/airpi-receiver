@@ -1,0 +1,83 @@
+#!/bin/bash
+# AirPi Receiver – quick check of the whole device. Exit code 0 = all OK, 1 = problems found.
+# Only the components chosen during installation are checked (/var/lib/airpi/features.json).
+[ -r /etc/default/airpi ] && . /etc/default/airpi
+P=()   # list of problems
+if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; N=$'\e[0m'; else G=; R=; N=; fi
+ok()  { printf '  %s✔%s %s\n' "$G" "$N" "$*"; }
+bad() { printf '  %s✘%s %s\n' "$R" "$N" "$*"; P+=("$*"); }
+inf() { printf '  · %s\n' "$*"; }
+has() { python3 -I -c 'import sys; sys.path.insert(0, "/usr/local/lib/airpi")
+from common import features; sys.exit(0 if features()[sys.argv[1]] else 1)' "$1" 2>/dev/null; }
+AP=0; SP=0; BTF=0
+has airplay && AP=1; has spotify && SP=1; has bluetooth && BTF=1
+IP=$(hostname -I | awk '{print $1}')
+
+echo "${AIRPI_NAME:-AirPi} – health check $(date '+%F %T')"
+echo "Booted: $(uptime -s) (up $(uptime -p | sed 's/up //'))"
+
+echo "Services:"
+UNITS="NetworkManager airpi-wifi-watchdog avahi-daemon airpi-arbiter airpi-web airpi-guard"
+[ $AP = 1 ] && UNITS+=" nqptp shairport-sync"
+[ $SP = 1 ] && UNITS+=" raspotify"
+[ $BTF = 1 ] && UNITS+=" bluetooth bluealsa bluealsa-aplay airpi-bt-agent airpi-bt-idle airpi-bt-volume"
+for u in $UNITS; do
+  s=$(systemctl is-active $u 2>/dev/null); e=$(systemctl is-enabled $u 2>/dev/null)
+  [ "$s" = active ] && [ "$e" = enabled ] && ok "$u" || bad "$u: $s/$e"
+done
+f=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+[ -z "$f" ] && ok "no failed units" || bad "failed units: $f"
+
+echo "Network:"
+if ip -4 route show default | grep -qv 'dev wlan0'; then
+  ok "wired network, IP $IP"
+else
+  ssid=$(iw dev wlan0 link 2>/dev/null | sed -n 's/.*SSID: //p'); sig=$(iw dev wlan0 link 2>/dev/null | sed -n 's/.*signal: //p')
+  [ -n "$ssid" ] && ok "Wi-Fi connected, signal $sig, IP $IP" || bad "Wi-Fi not connected"
+  [ "$(iw dev wlan0 get power_save 2>/dev/null | awk '{print $3}')" = off ] && ok "Wi-Fi power saving off" || bad "Wi-Fi power saving is on"
+fi
+gw=$(ip -4 route show default | awk '{print $3; exit}')
+ping -c2 -W2 -q "$gw" >/dev/null 2>&1 && ok "gateway answers" || bad "gateway ${gw:-?} does not answer"
+ping -c1 -W3 -q 1.1.1.1 >/dev/null 2>&1 && ok "internet OK" || bad "no internet"
+n=$(journalctl -b -u airpi-wifi-watchdog -o cat --no-pager 2>/dev/null | grep -c '^action:')
+[ "$n" -eq 0 ] && ok "Wi-Fi watchdog did not have to act since boot" || bad "Wi-Fi watchdog acted ${n}x (journalctl -u airpi-wifi-watchdog -b)"
+
+if [ $AP = 1 ] || [ $SP = 1 ]; then
+  echo "Network announcement (mDNS):"
+  host=$(hostname)
+  for t in _raop._tcp:AirPlay:$AP _spotify-connect._tcp:Spotify:$SP; do
+    IFS=: read -r svc label on <<< "$t"; [ "$on" = 1 ] || continue
+    c=$(avahi-browse -rtpk "$svc" 2>/dev/null | grep '^=' | grep -c ";$host.local;")
+    [ "$c" -ge 1 ] && ok "$label visible" || bad "$label is not announced on the network"
+  done
+fi
+
+if [ $BTF = 1 ]; then
+  echo "Bluetooth:"
+  bs=$(bluetoothctl show 2>/dev/null)
+  echo "$bs" | grep -q 'Powered: yes' && ok "on ($(echo "$bs" | sed -n 's/.*Alias: //p'))" || bad "Bluetooth adapter is off"
+  echo "$bs" | grep -q 'Discoverable: yes' && inf "visible to new devices" || inf "hidden (paired devices still connect)"
+  c=$(bluetoothctl devices Connected 2>/dev/null | wc -l); inf "connected devices: $c"
+fi
+
+echo "Audio:"
+amixer -c Headphones sget PCM 2>/dev/null | grep -q '\[on\]' && ok "jack: $(amixer -c Headphones sget PCM | grep -o '\[-\?[0-9.]*dB\]' | head -1)" \
+  || bad "PCM muted or sound card missing"
+r=$(grep -l RUNNING /proc/asound/Headphones/pcm0p/sub*/status 2>/dev/null | wc -l); inf "active streams: $r"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1/)
+[ "$code" = 200 ] && ok "web page http://$IP/" || bad "web page does not answer ($code)"
+
+echo "Hardware:"
+t=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2); t=${t:-0x0}
+case $(( t & 0xF )) in 0) ;; *) bad "undervoltage/throttling right now ($t)";; esac
+(( t & 0x10000 )) && bad "undervoltage since boot ($t) – weak power supply" || ok "power OK (no undervoltage)"
+inf "temperature $(vcgencmd measure_temp 2>/dev/null | cut -d= -f2), free RAM $(free -m | awk '/Mem:/{print $7}') MB, load $(cut -d' ' -f1 /proc/loadavg)"
+if journalctl --list-boots --no-pager 2>/dev/null | awk 'NR>1' | grep -q '^ *-1 '; then
+  last=$(journalctl -b -1 -n 1 -o short-iso --no-pager 2>/dev/null | tail -1 | cut -c1-19)
+  journalctl -b -1 --no-pager -o cat 2>/dev/null | tail -60 | grep -qE 'Reached target.*(Power-Off|Reboot|Shutdown)|System is (rebooting|powering)|systemd-shutdown' \
+    && inf "previous boot ended cleanly ($last)" || bad "previous boot ended ABRUPTLY ($last) – power loss or freeze"
+fi
+
+echo
+if [ ${#P[@]} -eq 0 ]; then echo "RESULT: all OK"; exit 0
+else echo "RESULT: ${#P[@]} problem(s):"; printf ' - %s\n' "${P[@]}"; exit 1; fi

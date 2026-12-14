@@ -1,0 +1,7 @@
+# AirPi Receiver web page (user "airpi"): only these exact commands, without a password
+airpi ALL=(root) NOPASSWD: /usr/sbin/alsactl store
+airpi ALL=(root) NOPASSWD: /usr/bin/systemctl restart nqptp, /usr/bin/systemctl restart shairport-sync, \
+                           /usr/bin/systemctl restart raspotify, /usr/bin/systemctl restart bluealsa, \
+                           /usr/bin/systemctl restart bluealsa-aplay
+airpi ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
+airpi ALL=(root) NOPASSWD: /usr/local/sbin/airpi-apply --changes-stdin

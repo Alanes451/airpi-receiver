@@ -1,0 +1,876 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AirPi">
+<meta name="theme-color" content="#0f1115">
+<title>AirPi</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23e8590c'/%3E%3Cpath d='M20 44V24l26-6v20' stroke='white' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='44' r='6' fill='white'/%3E%3Ccircle cx='42' cy='38' r='6' fill='white'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f4f2ee; --card:#ffffff; --text:#1b1d22; --muted:#6b6f78; --line:#e6e2db;
+  --accent:#e8590c; --accent-soft:#fdebe0; --ok:#2f9e44; --warn:#e8590c; --bad:#e03131; --idle:#adb5bd;
+  --airplay:#3b5bdb; --spotify:#1db954; --bluetooth:#1c7ed6;
+  --radius:18px; --shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1115; --card:#181b21; --text:#eceef2; --muted:#9097a3; --line:#262a32;
+  --accent:#ff7a33; --accent-soft:#2c1d14; --shadow:none;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);
+  font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 28px)}
+header{display:flex;align-items:center;gap:12px;margin:4px 2px 18px}
+.logo{width:42px;height:42px;border-radius:12px;background:var(--accent);display:grid;place-items:center;flex:none}
+h1{font-size:24px;margin:0;letter-spacing:-.02em}
+.sub{color:var(--muted);font-size:14px;display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--idle);display:inline-block;flex:none}
+.dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-bottom:14px;border:1px solid var(--line)}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 12px;font-weight:600}
+/* teraz hrá */
+.now{display:flex;gap:14px;align-items:center}
+.art{width:76px;height:76px;border-radius:12px;flex:none;background:var(--accent-soft);display:grid;place-items:center;overflow:hidden}
+.art img{width:100%;height:100%;object-fit:cover}
+.now .t{font-size:18px;font-weight:650;line-height:1.25;word-break:break-word}
+.now .a{color:var(--muted);font-size:15px;margin-top:2px;word-break:break-word}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;color:#fff;margin-bottom:6px}
+.badge.airplay{background:var(--airplay)} .badge.spotify{background:var(--spotify)} .badge.bluetooth{background:var(--bluetooth)}
+.idle-msg{color:var(--muted)}
+.ctrl{display:flex;gap:10px;margin-top:14px}
+/* hlasitosť */
+.vol{display:flex;align-items:center;gap:12px}
+input[type=range]:disabled{opacity:.45}
+.srcvol{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.srcvol .lbl{font-weight:650;margin-bottom:6px}
+.srcvol .lbl small{font-weight:400;color:var(--muted)}
+.vol output{min-width:46px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:34px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--accent) var(--p,50%),var(--line) var(--p,50%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--line)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:#fff;border:1px solid var(--line);box-shadow:0 1px 4px rgba(0,0,0,.25);margin-top:-10px}
+input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;background:#fff;border:1px solid var(--line)}
+.hint{color:var(--muted);font-size:13px;margin-top:6px}
+/* zdroje / riadky */
+.row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0;padding-top:2px}
+.ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;color:#fff}
+.ico.airplay{background:var(--airplay)} .ico.spotify{background:var(--spotify)} .ico.bluetooth{background:var(--bluetooth)}
+.ico.neutral{background:var(--accent-soft);color:var(--accent)}
+.grow{flex:1;min-width:0}
+.name{font-weight:600}
+.small{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--line);color:var(--muted);white-space:nowrap}
+.pill.play{background:var(--ok);color:#fff} .pill.bad{background:var(--bad);color:#fff} .pill.warn{background:var(--warn);color:#fff}
+.devs{margin:2px 0 0 46px;font-size:13px;color:var(--muted)}
+.devs span{display:inline-block;margin:2px 8px 0 0}
+.devs .on{color:var(--text);font-weight:600}
+/* prepínač */
+.switch{position:relative;width:50px;height:30px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:var(--line);border-radius:999px;transition:.2s}
+.switch span:before{content:"";position:absolute;width:26px;height:26px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.switch input:checked+span{background:var(--ok)}
+.switch input:checked+span:before{transform:translateX(20px)}
+/* tlačidlá */
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:12px 14px;cursor:pointer;background:var(--accent-soft);color:var(--accent);-webkit-tap-highlight-color:transparent}
+button:active{transform:scale(.97)}
+button.round{width:48px;height:48px;border-radius:50%;padding:0;display:grid;place-items:center;background:var(--line);color:var(--text)}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--line)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* systém */
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--bg);border-radius:12px;padding:10px 12px}
+.stat .k{font-size:12px;color:var(--muted)}
+.stat .v{font-weight:650;font-variant-numeric:tabular-nums;word-break:break-word}
+.alert{border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14px;background:var(--accent-soft);color:var(--text)}
+.alert.bad{background:var(--bad);color:#fff}
+/* nastavenia */
+details.grp{border-top:1px solid var(--line)}
+details.grp:first-of-type{border-top:0}
+details.grp summary{list-style:none;cursor:pointer;padding:13px 0;font-weight:650;display:flex;justify-content:space-between;align-items:center}
+details.grp summary::-webkit-details-marker{display:none}
+details.grp summary:after{content:"›";color:var(--muted);font-size:22px;line-height:1;transition:transform .2s}
+details.grp[open] summary:after{transform:rotate(90deg)}
+.field{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0}
+.field .lbl{flex:1;min-width:0}
+.field .lbl small{display:block;color:var(--muted);font-size:13px;line-height:1.35;margin-top:2px}
+.field input[type=text],.field input[type=number],.field select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.field input[type=text]{width:100%;margin-top:6px}
+.field.col{display:block}
+.field input[type=number]{width:84px;text-align:right}
+.unit{color:var(--muted);font-size:14px;margin-left:4px}
+.ntfy-btns{display:flex;gap:10px;padding:6px 0 12px}
+.ntfy-btns button{flex:1}
+button.primary{background:var(--accent);color:#fff;width:100%;margin-top:10px}
+button:disabled{opacity:.5}
+.err{color:var(--bad)}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:8px;line-height:1.9}
+footer a{color:var(--muted)}
+.coffee{display:inline-block;margin-top:6px;padding:8px 14px;border-radius:999px;background:#ffdd00;color:#1b1d22!important;font-weight:650;text-decoration:none;font-size:14px}
+.lang{margin-left:auto;font:inherit;font-size:13px;font-weight:650;padding:6px 10px;border:0;border-radius:999px;background:var(--line);color:var(--text);max-width:120px}
+[hidden]{display:none!important}
+.offline main>*:not(header){opacity:.45}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 17V7l10-2v10"/><circle cx="6" cy="17" r="2.4" fill="#fff"/><circle cx="16" cy="15" r="2.4" fill="#fff"/></svg>
+    </div>
+    <div>
+      <h1>AirPi</h1>
+      <div class="sub"><span class="dot" id="hdot"></span><span id="hstat" data-i="loading"></span></div>
+    </div>
+    <select class="lang" id="lang" aria-label="Language"></select>
+  </header>
+
+  <section class="card" aria-live="polite">
+    <h2 data-i="now_playing"></h2>
+    <div class="now" id="now"><div class="idle-msg">—</div></div>
+    <div class="ctrl" id="btctrl" hidden>
+      <button class="round" data-bt="previous" data-ia="prev">⏮</button>
+      <button class="round" data-bt="play" data-ia="play">▶</button>
+      <button class="round" data-bt="pause" data-ia="pause">⏸</button>
+      <button class="round" data-bt="next" data-ia="next">⏭</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 data-i="output_volume"></h2>
+    <div class="vol">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M16 9.5a4 4 0 0 1 0 5"/><path d="M19 7a8 8 0 0 1 0 10"/></svg>
+      <input type="range" id="vol" min="0" max="100" step="1" data-ia="volume">
+      <output id="volv">–</output>
+    </div>
+    <div class="hint" data-i="master_hint"></div>
+    <div class="btns" style="margin-top:10px;grid-template-columns:1fr"><button id="b-test" data-i="sound_test"></button></div>
+    <div id="srcvols"></div>
+  </section>
+
+  <section class="card">
+    <h2 data-i="sources"></h2>
+    <div class="row" id="ap-row">
+      <div class="ico airplay" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="m12 15 5 6H7z"/></svg></div>
+      <div class="grow"><div class="name">AirPlay 2</div><div class="small" id="ap-sub"></div></div>
+      <span class="pill" id="ap-pill">–</span>
+    </div>
+    <div class="row" id="sp-row">
+      <div class="ico spotify" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M6 9.5c4-1.3 8.5-1 12 1"/><path d="M7 13c3.2-1 6.6-.7 9.5.8"/><path d="M8 16.3c2.4-.7 4.8-.5 7 .6"/></svg></div>
+      <div class="grow"><div class="name">Spotify Connect</div><div class="small" id="sp-sub"></div></div>
+      <span class="pill" id="sp-pill">–</span>
+    </div>
+    <div class="row" id="bt-row">
+      <div class="ico bluetooth" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg></div>
+      <div class="grow"><div class="name">Bluetooth</div><div class="small" id="bt-sub">–</div></div>
+      <span class="pill" id="bt-pill">–</span>
+    </div>
+    <div class="hint" id="src-hint"></div>
+    <div class="row" id="btvis-row">
+      <div class="ico neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+      <div class="grow"><div class="name" data-i="bt_visible"></div><div class="small" data-i="bt_visible_sub"></div></div>
+      <label class="switch"><input type="checkbox" id="btvis" data-ia="bt_visible"><span></span></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 data-i="system"></h2>
+    <div id="alerts"></div>
+    <div class="grid">
+      <div class="stat"><div class="k" data-i="network"></div><div class="v" id="s-wifi">–</div></div>
+      <div class="stat"><div class="k" data-i="signal"></div><div class="v" id="s-sig">–</div></div>
+      <div class="stat"><div class="k" data-i="power"></div><div class="v" id="s-pwr">–</div></div>
+      <div class="stat"><div class="k" data-i="cpu_temp"></div><div class="v" id="s-temp">–</div></div>
+      <div class="stat"><div class="k" data-i="free_ram"></div><div class="v" id="s-mem">–</div></div>
+      <div class="stat"><div class="k" data-i="uptime"></div><div class="v" id="s-up">–</div></div>
+      <div class="stat"><div class="k" data-i="uv_since_boot"></div><div class="v" id="s-uv">–</div></div>
+      <div class="stat"><div class="k" data-i="core_ram_v"></div><div class="v" id="s-cv">–</div></div>
+      <div class="stat"><div class="k" data-i="cpu_freq"></div><div class="v" id="s-mhz">–</div></div>
+      <div class="stat"><div class="k" data-i="power_state"></div><div class="v" id="s-thr">–</div></div>
+      <div class="stat"><div class="k" data-i="guard"></div><div class="v" id="s-guard">–</div></div>
+      <div class="stat"><div class="k" data-i="last_action"></div><div class="v" id="s-gact">–</div></div>
+    </div>
+    <div class="hint" data-i="power_hint"></div>
+  </section>
+
+  <section class="card">
+    <h2 data-i="settings"></h2>
+    <div id="sform"><div class="idle-msg" data-i="loading"></div></div>
+    <button class="primary" id="ssave" disabled></button>
+    <div class="hint" id="smsg"></div>
+  </section>
+
+  <section class="card">
+    <h2 data-i="maintenance"></h2>
+    <div class="btns">
+      <button id="b-restart" data-i="restart_audio"></button>
+      <button id="b-reboot" class="danger" data-i="reboot"></button>
+    </div>
+    <div class="hint" id="msg"></div>
+  </section>
+
+  <footer>
+    <div id="foot">–</div>
+    <div id="about"></div>
+  </footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const SRC = {airplay:"AirPlay", spotify:"Spotify", bluetooth:"Bluetooth"};
+
+// ---------------- translations (English / Slovak)
+const I18N = {
+ en: {
+  loading:"Loading…", now_playing:"Now playing", prev:"Previous", play:"Play", pause:"Pause", next:"Next",
+  output_volume:"Output volume", volume:"Volume", master_hint:"Overall level on the 3.5 mm jack (master).",
+  sound_test:"🔊 Sound test (left / right)", sound_test_playing:"🔊 Playing: left → right…", sound_test_failed:"Sound test failed",
+  sources:"Sources", ap_sub:"multiroom with HomePod and other AirPlay 2 speakers", sp_sub:"in Spotify → Devices",
+  src_hint:"Only one source plays at a time – the one you start last wins and the others stop. A phone that connects over Bluetooth and plays nothing within {s} s is disconnected.",
+  src_hint_off:"All sources can play at the same time (the arbiter is off).",
+  bt_visible:"Visible to new Bluetooth devices", bt_visible_sub:"Paired phones can always connect",
+  system:"System", network:"Network", signal:"Signal", power:"Power", cpu_temp:"CPU temperature", free_ram:"Free RAM",
+  uptime:"Uptime", uv_since_boot:"Undervoltage since boot", core_ram_v:"Core / RAM voltage", cpu_freq:"CPU frequency",
+  power_state:"Power state", guard:"Guard", last_action:"Last repair",
+  power_hint:"A Raspberry Pi cannot measure its 5 V input voltage or current – it only reports undervoltage when the voltage drops below ~4.63 V.",
+  settings:"Settings", maintenance:"Maintenance", restart_audio:"Restart audio", reboot:"Reboot",
+  save:"Save settings", save_n:"Save settings ({n})", save_hint:"Saving may interrupt playback for a few seconds (affected services restart).",
+  not_running:"not running", playing:"playing", paused:"paused", ready:"ready",
+  from:"from: {x}", bt_connected:"connected: {x}", bt_paired:"{n} paired, not connected", bt_none:"nothing paired yet",
+  hdr_down:"Not running: {x}", hdr_uv:"Undervoltage! Weak power supply", hdr_playing:"Playing via {x}", hdr_ready:"Ready · {x}",
+  unknown_track:"Unknown track", idle:"Nothing is playing. Send audio to “{name}” via {x}.",
+  sig_great:"excellent", sig_good:"good", sig_fair:"fair", sig_weak:"weak", wired:"Ethernet (cable)", disconnected:"not connected",
+  pwr_uv:"UNDERVOLTAGE!", pwr_problem:"PROBLEM", pwr_ok_was:"OK (had undervoltage)", pwr_ok:"OK",
+  uv_list:"{n}× · last {t} · {s} s total", uv_before:"yes (before the web UI started)", no:"no", none:"none", no_limits:"no limits",
+  thr_undervoltage:"undervoltage", thr_freq_capped:"frequency capped", thr_throttled:"CPU throttled", thr_temp_limit:"temperature limit",
+  al_uv_now:"Right now: {x}. The power supply is too weak – Wi-Fi and audio may drop out.",
+  al_uv_boot:"Undervoltage happened since boot. Use a good 5.1 V power supply and a short, thick cable.",
+  al_wifi:"The Wi-Fi watchdog is not running.", al_arbiter:"The source arbiter is not running – sources may play at the same time.",
+  al_guard:"The guard (self-healing) is not running.",
+  g_off:"not running", g_stuck:"not responding", g_paused:"maintenance", g_fixing:"fixing: {x}", g_ok:"all OK",
+  g_system:"system", g_services:"services", g_audio:"audio", g_airplay:"AirPlay", g_mdns:"network visibility", g_bluetooth:"Bluetooth",
+  g_web:"web", g_time:"clock", g_disk:"disk", g_memory:"memory", g_temperature:"temperature",
+  foot:"{host} · {ip} · updated {t}", offline:"AirPi is unreachable…",
+  sv_title:"Source volume: {x}", sv_bt:"Also moves the volume slider on the phone.",
+  sv_ap:"Changes the volume directly on the device that is sending audio.", sv_ap_no:"The sender does not allow remote control – change the volume there.",
+  sv_sp:"Change Spotify's volume in the Spotify app. Use the output volume here.", sv_failed:"Could not set the source volume", muted:"mute",
+  vol_failed:"Could not set the volume", bt_vis_on:"Bluetooth is visible", bt_vis_off:"Bluetooth is hidden (paired devices still connect)",
+  failed:"Failed: {x}", ctl_failed:"Control failed",
+  confirm_restart:"Restart the audio services? Playback will stop for a moment.",
+  restarting_audio:"Audio services are restarting…", confirm_reboot:"Really reboot {name}? It will be unreachable for about a minute.",
+  rebooting:"Rebooting… the page will refresh by itself.",
+  g_general:"General", g_sources:"Sources", g_ntfy:"Phone notifications (ntfy)",
+  f_name:"Device name", f_name_h:"Name in AirPlay, Spotify and Bluetooth (1–32 characters).",
+  f_language:"Language", f_language_h:"Web page and phone notifications.",
+  f_limit:"Volume limit", f_limit_h:"The output volume will never go higher.",
+  f_arb:"Only one source plays", f_arb_h:"The newest source wins, the others stop.",
+  f_arb_bt:"Bluetooth counts after", f_arb_bt_h:"Short sounds from a phone (notifications) don't stop another source.",
+  f_idle:"Disconnect idle phones", f_idle_h:"A phone that connects by itself (e.g. when you come home) and plays nothing is disconnected.",
+  f_idle_grace:"Disconnect after connecting with no sound in", f_idle_after:"Disconnect after playback ends in", f_idle_after_h:"0 = never.",
+  f_loud:"Loudness", f_loud_h:"Adds a little bass at low volume.",
+  f_range:"Volume range", f_range_h:"Less = finer slider, more = quieter minimum.",
+  f_bitrate:"Quality", f_norm:"Normalise track volume", f_initvol:"Initial volume",
+  f_ntfy:"Send notifications", f_ntfy_h:"ntfy app (App Store / Google Play) → + → enter the topic below.",
+  f_topic:"Topic", f_topic_h:"Works like a password – don't share it.", f_server:"Server",
+  f_n_boot:"The device started", f_n_boot_h:"With the result of the health check.", f_n_wifi:"Wi-Fi recovered after an outage",
+  f_n_power:"Undervoltage (weak power supply)", f_n_service:"A service crashed", f_n_service_h:"It restarts by itself, you only get a message.",
+  ntfy_test:"Send test", ntfy_new:"New topic", ntfy_save_first:"Save the settings first, then send a test.",
+  ntfy_sent:"Test sent – check the ntfy app.", ntfy_failed:"Test failed: {x}",
+  saving:"Saving and applying…", not_saved:"Not saved: {x}", saved:"Saved.", saved_changed:"Saved. Changed: {x}.",
+  conn_error:"Connection error: {x}", settings_failed:"Could not load the settings",
+  about:"AirPi Receiver {v} · open source · no warranty", coffee:"☕ Buy me a coffee",
+ },
+ zh: {
+  loading:"加载中…", now_playing:"正在播放", prev:"上一首", play:"播放", pause:"暂停", next:"下一首",
+  output_volume:"输出音量", volume:"音量", master_hint:"3.5 毫米耳机口的总音量（主音量）。",
+  sound_test:"🔊 声音测试（左 / 右）", sound_test_playing:"🔊 正在播放：左 → 右…", sound_test_failed:"声音测试失败",
+  sources:"音源", ap_sub:"可与 HomePod 及其他 AirPlay 2 音箱组成多房间", sp_sub:"在 Spotify → 设备 中选择",
+  src_hint:"同一时间只播放一个音源 – 最后开始的音源优先，其他音源会停止。通过蓝牙连接但 {s} 秒内没有播放任何内容的手机会被断开。",
+  src_hint_off:"所有音源可以同时播放（仲裁器已关闭）。",
+  bt_visible:"对新的蓝牙设备可见", bt_visible_sub:"已配对的手机始终可以连接",
+  system:"系统", network:"网络", signal:"信号", power:"供电", cpu_temp:"CPU 温度", free_ram:"可用内存",
+  uptime:"运行时间", uv_since_boot:"启动以来的欠压", core_ram_v:"核心 / 内存电压", cpu_freq:"CPU 频率",
+  power_state:"供电状态", guard:"守护程序", last_action:"最近一次修复",
+  power_hint:"树莓派无法测量 5 V 输入电压或电流 – 只有当电压低于约 4.63 V 时才会报告欠压。",
+  settings:"设置", maintenance:"维护", restart_audio:"重启音频", reboot:"重启",
+  save:"保存设置", save_n:"保存设置（{n}）", save_hint:"保存时播放可能会中断几秒钟（相关服务会重启）。",
+  not_running:"未运行", playing:"播放中", paused:"已暂停", ready:"就绪",
+  from:"来自：{x}", bt_connected:"已连接：{x}", bt_paired:"{n} 台已配对，未连接", bt_none:"尚未配对任何设备",
+  hdr_down:"未运行：{x}", hdr_uv:"欠压！电源功率不足", hdr_playing:"正在通过 {x} 播放", hdr_ready:"就绪 · {x}",
+  unknown_track:"未知曲目", idle:"当前没有播放。通过 {x} 把声音发送到“{name}”。",
+  sig_great:"极好", sig_good:"良好", sig_fair:"一般", sig_weak:"弱", wired:"以太网（有线）", disconnected:"未连接",
+  pwr_uv:"欠压！", pwr_problem:"有问题", pwr_ok_was:"正常（曾出现欠压）", pwr_ok:"正常",
+  uv_list:"{n} 次 · 最近 {t} · 共 {s} 秒", uv_before:"是（网页启动之前）", no:"否", none:"无", no_limits:"无限制",
+  thr_undervoltage:"欠压", thr_freq_capped:"频率受限", thr_throttled:"CPU 降频", thr_temp_limit:"温度限制",
+  al_uv_now:"当前：{x}。电源功率不足 – Wi-Fi 和音频可能会中断。",
+  al_uv_boot:"启动以来出现过欠压。请使用优质的 5.1 V 电源和短而粗的线缆。",
+  al_wifi:"Wi-Fi 守护程序未运行。", al_arbiter:"音源仲裁器未运行 – 多个音源可能同时播放。",
+  al_guard:"守护程序（自动修复）未运行。",
+  g_off:"未运行", g_stuck:"无响应", g_paused:"维护中", g_fixing:"正在处理：{x}", g_ok:"一切正常",
+  g_system:"系统", g_services:"服务", g_audio:"音频", g_airplay:"AirPlay", g_mdns:"网络可见性", g_bluetooth:"蓝牙",
+  g_web:"网页", g_time:"时钟", g_disk:"磁盘", g_memory:"内存", g_temperature:"温度",
+  foot:"{host} · {ip} · 更新于 {t}", offline:"无法连接 AirPi…",
+  sv_title:"音源音量：{x}", sv_bt:"手机上的音量滑块也会同步移动。",
+  sv_ap:"直接调整正在发送声音的设备上的音量。", sv_ap_no:"发送设备不允许远程控制 – 请在该设备上调整音量。",
+  sv_sp:"Spotify 的音量请在 Spotify 应用中调整。这里请使用输出音量。", sv_failed:"无法设置音源音量", muted:"静音",
+  vol_failed:"无法设置音量", bt_vis_on:"蓝牙已可见", bt_vis_off:"蓝牙已隐藏（已配对的设备仍可连接）",
+  failed:"失败：{x}", ctl_failed:"控制失败",
+  confirm_restart:"重启音频服务？播放会短暂中断。",
+  restarting_audio:"音频服务正在重启…", confirm_reboot:"确定要重启 {name} 吗？大约一分钟内无法访问。",
+  rebooting:"正在重启… 页面会自动刷新。",
+  g_general:"常规", g_sources:"音源", g_ntfy:"手机通知（ntfy）",
+  f_name:"设备名称", f_name_h:"在 AirPlay、Spotify 和蓝牙中显示的名称（1–32 个字符）。",
+  f_language:"语言", f_language_h:"网页和手机通知的语言。",
+  f_limit:"音量上限", f_limit_h:"输出音量不会超过此值。",
+  f_arb:"只播放一个音源", f_arb_h:"最新的音源优先，其他音源停止。",
+  f_arb_bt:"蓝牙计入播放需要", f_arb_bt_h:"手机的短促声音（通知）不会打断其他音源。",
+  f_idle:"断开闲置的手机", f_idle_h:"自动连接（例如回到家时）但不播放任何内容的手机会被断开。",
+  f_idle_grace:"连接后无声音时断开时间", f_idle_after:"播放结束后断开时间", f_idle_after_h:"0 = 从不。",
+  f_loud:"响度补偿", f_loud_h:"低音量时稍微增强低音。",
+  f_range:"音量范围", f_range_h:"越小 = 调节越细，越大 = 最小音量越低。",
+  f_bitrate:"音质", f_norm:"统一曲目音量", f_initvol:"初始音量",
+  f_ntfy:"发送通知", f_ntfy_h:"ntfy 应用（App Store / Google Play）→ + → 输入下方的主题。",
+  f_topic:"主题", f_topic_h:"相当于密码 – 请勿分享。", f_server:"服务器",
+  f_n_boot:"设备已启动", f_n_boot_h:"附带健康检查结果。", f_n_wifi:"Wi-Fi 中断后已恢复",
+  f_n_power:"欠压（电源功率不足）", f_n_service:"服务崩溃", f_n_service_h:"服务会自动重启，你只会收到一条消息。",
+  ntfy_test:"发送测试", ntfy_new:"新主题", ntfy_save_first:"请先保存设置，再发送测试。",
+  ntfy_sent:"测试已发送 – 请查看 ntfy 应用。", ntfy_failed:"测试失败：{x}",
+  saving:"正在保存并应用…", not_saved:"未保存：{x}", saved:"已保存。", saved_changed:"已保存。已更改：{x}。",
+  conn_error:"连接错误：{x}", settings_failed:"无法加载设置",
+  about:"AirPi Receiver {v} · 开源 · 不提供任何担保", coffee:"☕ 请我喝杯咖啡",
+ },
+ es: {
+  loading:"Cargando…", now_playing:"Reproduciendo", prev:"Anterior", play:"Reproducir", pause:"Pausa", next:"Siguiente",
+  output_volume:"Volumen de salida", volume:"Volumen", master_hint:"Nivel general en el conector de 3,5 mm (master).",
+  sound_test:"🔊 Prueba de sonido (izquierdo / derecho)", sound_test_playing:"🔊 Sonando: izquierdo → derecho…", sound_test_failed:"La prueba de sonido falló",
+  sources:"Fuentes", ap_sub:"multiroom con HomePod y otros altavoces AirPlay 2", sp_sub:"en Spotify → Dispositivos",
+  src_hint:"Solo suena una fuente a la vez: la última que inicies gana y las demás se detienen. Un teléfono que se conecta por Bluetooth y no reproduce nada en {s} s se desconecta.",
+  src_hint_off:"Todas las fuentes pueden sonar a la vez (el árbitro está desactivado).",
+  bt_visible:"Visible para nuevos dispositivos Bluetooth", bt_visible_sub:"Los teléfonos emparejados siempre pueden conectarse",
+  system:"Sistema", network:"Red", signal:"Señal", power:"Alimentación", cpu_temp:"Temperatura CPU", free_ram:"RAM libre",
+  uptime:"En marcha", uv_since_boot:"Bajo voltaje desde el arranque", core_ram_v:"Voltaje núcleo / RAM", cpu_freq:"Frecuencia CPU",
+  power_state:"Estado de alimentación", guard:"Guardián", last_action:"Última reparación",
+  power_hint:"Una Raspberry Pi no puede medir su voltaje ni su corriente de entrada de 5 V; solo avisa de bajo voltaje cuando cae por debajo de ~4,63 V.",
+  settings:"Ajustes", maintenance:"Mantenimiento", restart_audio:"Reiniciar audio", reboot:"Reiniciar",
+  save:"Guardar ajustes", save_n:"Guardar ajustes ({n})", save_hint:"Guardar puede interrumpir la reproducción unos segundos (se reinician los servicios afectados).",
+  not_running:"detenido", playing:"sonando", paused:"en pausa", ready:"listo",
+  from:"desde: {x}", bt_connected:"conectado: {x}", bt_paired:"{n} emparejado(s), sin conectar", bt_none:"aún no hay nada emparejado",
+  hdr_down:"Detenido: {x}", hdr_uv:"¡Bajo voltaje! Fuente débil", hdr_playing:"Sonando por {x}", hdr_ready:"Listo · {x}",
+  unknown_track:"Pista desconocida", idle:"No suena nada. Envía audio a “{name}” por {x}.",
+  sig_great:"excelente", sig_good:"buena", sig_fair:"regular", sig_weak:"débil", wired:"Ethernet (cable)", disconnected:"sin conexión",
+  pwr_uv:"¡BAJO VOLTAJE!", pwr_problem:"PROBLEMA", pwr_ok_was:"OK (hubo bajo voltaje)", pwr_ok:"OK",
+  uv_list:"{n}× · último {t} · {s} s en total", uv_before:"sí (antes de iniciar la web)", no:"no", none:"ninguna", no_limits:"sin límites",
+  thr_undervoltage:"bajo voltaje", thr_freq_capped:"frecuencia limitada", thr_throttled:"CPU ralentizada", thr_temp_limit:"límite de temperatura",
+  al_uv_now:"Ahora mismo: {x}. La fuente de alimentación es demasiado débil; el Wi-Fi y el audio pueden cortarse.",
+  al_uv_boot:"Hubo bajo voltaje desde el arranque. Usa una buena fuente de 5,1 V y un cable corto y grueso.",
+  al_wifi:"El vigilante de Wi-Fi no está funcionando.", al_arbiter:"El árbitro de fuentes no funciona: las fuentes pueden sonar a la vez.",
+  al_guard:"El guardián (autorreparación) no está funcionando.",
+  g_off:"detenido", g_stuck:"no responde", g_paused:"mantenimiento", g_fixing:"reparando: {x}", g_ok:"todo OK",
+  g_system:"sistema", g_services:"servicios", g_audio:"audio", g_airplay:"AirPlay", g_mdns:"visibilidad en la red", g_bluetooth:"Bluetooth",
+  g_web:"web", g_time:"reloj", g_disk:"disco", g_memory:"memoria", g_temperature:"temperatura",
+  foot:"{host} · {ip} · actualizado {t}", offline:"AirPi no está accesible…",
+  sv_title:"Volumen de la fuente: {x}", sv_bt:"También mueve el control de volumen del teléfono.",
+  sv_ap:"Cambia el volumen directamente en el dispositivo que envía el audio.", sv_ap_no:"El emisor no permite el control remoto: cambia el volumen allí.",
+  sv_sp:"El volumen de Spotify se cambia en la app de Spotify. Aquí usa el volumen de salida.", sv_failed:"No se pudo ajustar el volumen de la fuente", muted:"silencio",
+  vol_failed:"No se pudo ajustar el volumen", bt_vis_on:"Bluetooth visible", bt_vis_off:"Bluetooth oculto (los emparejados siguen conectándose)",
+  failed:"Error: {x}", ctl_failed:"El control falló",
+  confirm_restart:"¿Reiniciar los servicios de audio? La reproducción se detendrá un momento.",
+  restarting_audio:"Reiniciando los servicios de audio…", confirm_reboot:"¿Seguro que quieres reiniciar {name}? No estará accesible durante un minuto.",
+  rebooting:"Reiniciando… la página se actualizará sola.",
+  g_general:"General", g_sources:"Fuentes", g_ntfy:"Notificaciones al móvil (ntfy)",
+  f_name:"Nombre del dispositivo", f_name_h:"Nombre en AirPlay, Spotify y Bluetooth (1–32 caracteres).",
+  f_language:"Idioma", f_language_h:"Página web y notificaciones al móvil.",
+  f_limit:"Límite de volumen", f_limit_h:"El volumen de salida nunca superará este valor.",
+  f_arb:"Solo suena una fuente", f_arb_h:"La fuente más reciente gana, las demás se detienen.",
+  f_arb_bt:"Bluetooth cuenta tras", f_arb_bt_h:"Los sonidos cortos del teléfono (notificaciones) no detienen otra fuente.",
+  f_idle:"Desconectar teléfonos inactivos", f_idle_h:"Un teléfono que se conecta solo (p. ej. al llegar a casa) y no reproduce nada se desconecta.",
+  f_idle_grace:"Desconectar si no hay sonido tras conectar en", f_idle_after:"Desconectar tras terminar la reproducción en", f_idle_after_h:"0 = nunca.",
+  f_loud:"Loudness", f_loud_h:"Añade un poco de graves a volumen bajo.",
+  f_range:"Rango de volumen", f_range_h:"Menos = control más fino, más = mínimo más silencioso.",
+  f_bitrate:"Calidad", f_norm:"Normalizar el volumen de las pistas", f_initvol:"Volumen inicial",
+  f_ntfy:"Enviar notificaciones", f_ntfy_h:"App ntfy (App Store / Google Play) → + → introduce el tema de abajo.",
+  f_topic:"Tema", f_topic_h:"Funciona como una contraseña: no lo compartas.", f_server:"Servidor",
+  f_n_boot:"El dispositivo se inició", f_n_boot_h:"Con el resultado de la comprobación.", f_n_wifi:"El Wi-Fi se recuperó tras un corte",
+  f_n_power:"Bajo voltaje (fuente débil)", f_n_service:"Un servicio falló", f_n_service_h:"Se reinicia solo; solo recibes un mensaje.",
+  ntfy_test:"Enviar prueba", ntfy_new:"Nuevo tema", ntfy_save_first:"Primero guarda los ajustes y luego envía una prueba.",
+  ntfy_sent:"Prueba enviada: mira la app ntfy.", ntfy_failed:"La prueba falló: {x}",
+  saving:"Guardando y aplicando…", not_saved:"No guardado: {x}", saved:"Guardado.", saved_changed:"Guardado. Cambiado: {x}.",
+  conn_error:"Error de conexión: {x}", settings_failed:"No se pudieron cargar los ajustes",
+  about:"AirPi Receiver {v} · código abierto · sin garantía", coffee:"☕ Invítame a un café",
+ },
+ de: {
+  loading:"Lädt…", now_playing:"Läuft gerade", prev:"Zurück", play:"Abspielen", pause:"Pause", next:"Weiter",
+  output_volume:"Ausgangslautstärke", volume:"Lautstärke", master_hint:"Gesamtpegel an der 3,5-mm-Buchse (Master).",
+  sound_test:"🔊 Soundtest (links / rechts)", sound_test_playing:"🔊 Spielt: links → rechts…", sound_test_failed:"Soundtest fehlgeschlagen",
+  sources:"Quellen", ap_sub:"Multiroom mit HomePod und anderen AirPlay-2-Lautsprechern", sp_sub:"in Spotify → Geräte",
+  src_hint:"Es spielt immer nur eine Quelle – die zuletzt gestartete gewinnt, die anderen stoppen. Ein Handy, das sich per Bluetooth verbindet und {s} s lang nichts abspielt, wird getrennt.",
+  src_hint_off:"Alle Quellen können gleichzeitig spielen (Quellen-Schiedsrichter ist aus).",
+  bt_visible:"Für neue Bluetooth-Geräte sichtbar", bt_visible_sub:"Gekoppelte Handys können sich immer verbinden",
+  system:"System", network:"Netzwerk", signal:"Signal", power:"Stromversorgung", cpu_temp:"CPU-Temperatur", free_ram:"Freier RAM",
+  uptime:"Laufzeit", uv_since_boot:"Unterspannung seit Start", core_ram_v:"Kern- / RAM-Spannung", cpu_freq:"CPU-Takt",
+  power_state:"Stromstatus", guard:"Wächter", last_action:"Letzte Reparatur",
+  power_hint:"Ein Raspberry Pi kann seine 5-V-Eingangsspannung und den Strom nicht messen – er meldet nur Unterspannung, wenn die Spannung unter ~4,63 V fällt.",
+  settings:"Einstellungen", maintenance:"Wartung", restart_audio:"Audio neu starten", reboot:"Neustart",
+  save:"Einstellungen speichern", save_n:"Einstellungen speichern ({n})", save_hint:"Beim Speichern kann die Wiedergabe kurz unterbrochen werden (betroffene Dienste starten neu).",
+  not_running:"läuft nicht", playing:"spielt", paused:"pausiert", ready:"bereit",
+  from:"von: {x}", bt_connected:"verbunden: {x}", bt_paired:"{n} gekoppelt, nicht verbunden", bt_none:"noch nichts gekoppelt",
+  hdr_down:"Läuft nicht: {x}", hdr_uv:"Unterspannung! Schwaches Netzteil", hdr_playing:"Spielt über {x}", hdr_ready:"Bereit · {x}",
+  unknown_track:"Unbekannter Titel", idle:"Es läuft nichts. Sende Audio über {x} an „{name}“.",
+  sig_great:"sehr gut", sig_good:"gut", sig_fair:"mäßig", sig_weak:"schwach", wired:"Ethernet (Kabel)", disconnected:"nicht verbunden",
+  pwr_uv:"UNTERSPANNUNG!", pwr_problem:"PROBLEM", pwr_ok_was:"OK (Unterspannung aufgetreten)", pwr_ok:"OK",
+  uv_list:"{n}× · zuletzt {t} · insgesamt {s} s", uv_before:"ja (vor dem Start der Webseite)", no:"nein", none:"keine", no_limits:"keine Einschränkungen",
+  thr_undervoltage:"Unterspannung", thr_freq_capped:"Takt begrenzt", thr_throttled:"CPU gedrosselt", thr_temp_limit:"Temperaturgrenze",
+  al_uv_now:"Gerade jetzt: {x}. Das Netzteil ist zu schwach – WLAN und Ton können aussetzen.",
+  al_uv_boot:"Seit dem Start gab es Unterspannung. Verwende ein gutes 5,1-V-Netzteil und ein kurzes, dickes Kabel.",
+  al_wifi:"Der WLAN-Wächter läuft nicht.", al_arbiter:"Der Quellen-Schiedsrichter läuft nicht – Quellen können gleichzeitig spielen.",
+  al_guard:"Der Wächter (Selbstheilung) läuft nicht.",
+  g_off:"läuft nicht", g_stuck:"antwortet nicht", g_paused:"Wartung", g_fixing:"behebt: {x}", g_ok:"alles OK",
+  g_system:"System", g_services:"Dienste", g_audio:"Audio", g_airplay:"AirPlay", g_mdns:"Sichtbarkeit im Netz", g_bluetooth:"Bluetooth",
+  g_web:"Web", g_time:"Uhr", g_disk:"Speicher", g_memory:"Arbeitsspeicher", g_temperature:"Temperatur",
+  foot:"{host} · {ip} · aktualisiert {t}", offline:"AirPi nicht erreichbar…",
+  sv_title:"Lautstärke der Quelle: {x}", sv_bt:"Bewegt auch den Lautstärkeregler auf dem Handy.",
+  sv_ap:"Ändert die Lautstärke direkt auf dem Gerät, das den Ton sendet.", sv_ap_no:"Der Sender erlaubt keine Fernsteuerung – Lautstärke dort ändern.",
+  sv_sp:"Die Spotify-Lautstärke wird in der Spotify-App geändert. Hier die Ausgangslautstärke verwenden.", sv_failed:"Lautstärke der Quelle konnte nicht gesetzt werden", muted:"stumm",
+  vol_failed:"Lautstärke konnte nicht gesetzt werden", bt_vis_on:"Bluetooth ist sichtbar", bt_vis_off:"Bluetooth ist versteckt (gekoppelte Geräte verbinden sich weiterhin)",
+  failed:"Fehlgeschlagen: {x}", ctl_failed:"Steuerung fehlgeschlagen",
+  confirm_restart:"Audiodienste neu starten? Die Wiedergabe stoppt kurz.",
+  restarting_audio:"Audiodienste werden neu gestartet…", confirm_reboot:"{name} wirklich neu starten? Etwa eine Minute nicht erreichbar.",
+  rebooting:"Neustart… die Seite lädt sich selbst neu.",
+  g_general:"Allgemein", g_sources:"Quellen", g_ntfy:"Benachrichtigungen aufs Handy (ntfy)",
+  f_name:"Gerätename", f_name_h:"Name in AirPlay, Spotify und Bluetooth (1–32 Zeichen).",
+  f_language:"Sprache", f_language_h:"Webseite und Benachrichtigungen.",
+  f_limit:"Lautstärkebegrenzung", f_limit_h:"Die Ausgangslautstärke wird nie höher.",
+  f_arb:"Nur eine Quelle spielt", f_arb_h:"Die neueste Quelle gewinnt, die anderen stoppen.",
+  f_arb_bt:"Bluetooth zählt nach", f_arb_bt_h:"Kurze Töne vom Handy (Benachrichtigungen) stoppen keine andere Quelle.",
+  f_idle:"Inaktive Handys trennen", f_idle_h:"Ein Handy, das sich selbst verbindet (z. B. beim Heimkommen) und nichts abspielt, wird getrennt.",
+  f_idle_grace:"Ohne Ton nach dem Verbinden trennen nach", f_idle_after:"Nach Ende der Wiedergabe trennen nach", f_idle_after_h:"0 = nie.",
+  f_loud:"Loudness", f_loud_h:"Fügt bei leiser Lautstärke etwas Bass hinzu.",
+  f_range:"Lautstärkebereich", f_range_h:"Weniger = feinerer Regler, mehr = leiseres Minimum.",
+  f_bitrate:"Qualität", f_norm:"Titellautstärke angleichen", f_initvol:"Anfangslautstärke",
+  f_ntfy:"Benachrichtigungen senden", f_ntfy_h:"ntfy-App (App Store / Google Play) → + → unten angezeigtes Thema eingeben.",
+  f_topic:"Thema", f_topic_h:"Funktioniert wie ein Passwort – nicht weitergeben.", f_server:"Server",
+  f_n_boot:"Das Gerät wurde gestartet", f_n_boot_h:"Mit dem Ergebnis der Prüfung.", f_n_wifi:"WLAN nach Ausfall wieder da",
+  f_n_power:"Unterspannung (schwaches Netzteil)", f_n_service:"Ein Dienst ist abgestürzt", f_n_service_h:"Er startet von selbst neu, du bekommst nur eine Nachricht.",
+  ntfy_test:"Test senden", ntfy_new:"Neues Thema", ntfy_save_first:"Erst die Einstellungen speichern, dann einen Test senden.",
+  ntfy_sent:"Test gesendet – schau in die ntfy-App.", ntfy_failed:"Test fehlgeschlagen: {x}",
+  saving:"Speichern und anwenden…", not_saved:"Nicht gespeichert: {x}", saved:"Gespeichert.", saved_changed:"Gespeichert. Geändert: {x}.",
+  conn_error:"Verbindungsfehler: {x}", settings_failed:"Einstellungen konnten nicht geladen werden",
+  about:"AirPi Receiver {v} · Open Source · ohne Gewähr", coffee:"☕ Spendier mir einen Kaffee",
+ },
+ sk: {
+  loading:"Načítavam…", now_playing:"Teraz hrá", prev:"Predchádzajúca", play:"Prehrať", pause:"Pauza", next:"Ďalšia",
+  output_volume:"Hlasitosť výstupu", volume:"Hlasitosť", master_hint:"Celková úroveň na 3,5 mm jacku (master).",
+  sound_test:"🔊 Test zvuku (ľavý / pravý)", sound_test_playing:"🔊 Hrá: ľavý → pravý…", sound_test_failed:"Test sa nepodaril",
+  sources:"Zdroje", ap_sub:"multiroom s HomePodom a ďalšími AirPlay 2 reproduktormi", sp_sub:"v Spotify → Zariadenia",
+  src_hint:"Hrá vždy len jeden zdroj – ten, ktorý pustíš posledný, vyhrá a ostatné sa zastavia. Telefón, ktorý sa pripojí cez Bluetooth a do {s} s nič nezahrá, sa odpojí.",
+  src_hint_off:"Všetky zdroje môžu hrať naraz (arbiter je vypnutý).",
+  bt_visible:"Viditeľný pre nové BT zariadenia", bt_visible_sub:"Spárované telefóny sa pripoja vždy",
+  system:"Systém", network:"Sieť", signal:"Signál", power:"Napájanie", cpu_temp:"Teplota CPU", free_ram:"Voľná RAM",
+  uptime:"Beží", uv_since_boot:"Podpätie od štartu", core_ram_v:"Napätie jadra / RAM", cpu_freq:"Frekvencia CPU",
+  power_state:"Stav napájania", guard:"Strážca", last_action:"Posledný zásah",
+  power_hint:"Raspberry Pi nevie zmerať vstupné napätie (5 V) ani prúd – hlási len podpätie, keď napätie klesne pod ~4,63 V.",
+  settings:"Nastavenia", maintenance:"Údržba", restart_audio:"Reštart audia", reboot:"Reštart",
+  save:"Uložiť nastavenia", save_n:"Uložiť nastavenia ({n})", save_hint:"Uloženie môže na pár sekúnd prerušiť prehrávanie (reštart dotknutých služieb).",
+  not_running:"nebeží", playing:"hrá", paused:"pauza", ready:"pripravené",
+  from:"z: {x}", bt_connected:"pripojené: {x}", bt_paired:"{n} spárované, nepripojené", bt_none:"zatiaľ nič spárované",
+  hdr_down:"Nebeží: {x}", hdr_uv:"Podpätie! Slabý zdroj", hdr_playing:"Hrá cez {x}", hdr_ready:"Pripravené · {x}",
+  unknown_track:"Neznáma skladba", idle:"Nič nehrá. Pošli zvuk na „{name}“ cez {x}.",
+  sig_great:"výborný", sig_good:"dobrý", sig_fair:"slabší", sig_weak:"slabý", wired:"Ethernet (kábel)", disconnected:"nepripojené",
+  pwr_uv:"PODPÄTIE!", pwr_problem:"PROBLÉM", pwr_ok_was:"OK (bolo podpätie)", pwr_ok:"OK",
+  uv_list:"{n}× · naposledy {t} · spolu {s} s", uv_before:"áno (pred štartom webu)", no:"nie", none:"žiadny", no_limits:"bez obmedzení",
+  thr_undervoltage:"podpätie", thr_freq_capped:"obmedzená frekvencia", thr_throttled:"spomalené CPU", thr_temp_limit:"teplotný limit",
+  al_uv_now:"Práve teraz: {x}. Zdroj nestačí – Wi-Fi a zvuk môžu vypadávať.",
+  al_uv_boot:"Od štartu nastalo podpätie. Odporúčam kvalitný zdroj 5,1 V a krátky hrubý kábel.",
+  al_wifi:"Strážca Wi-Fi nebeží.", al_arbiter:"Arbiter zdrojov nebeží – zdroje môžu hrať naraz.",
+  al_guard:"Strážca (samooprava) nebeží.",
+  g_off:"nebeží", g_stuck:"neodpovedá", g_paused:"údržba", g_fixing:"rieši: {x}", g_ok:"všetko OK",
+  g_system:"systém", g_services:"služby", g_audio:"zvuk", g_airplay:"AirPlay", g_mdns:"viditeľnosť v sieti", g_bluetooth:"Bluetooth",
+  g_web:"web", g_time:"čas", g_disk:"disk", g_memory:"pamäť", g_temperature:"teplota",
+  foot:"{host} · {ip} · obnovené {t}", offline:"AirPi je nedostupné…",
+  sv_title:"Hlasitosť zdroja: {x}", sv_bt:"Pohne aj posuvníkom hlasitosti v telefóne.",
+  sv_ap:"Mení hlasitosť priamo v zariadení, ktoré posiela zvuk.", sv_ap_no:"Odosielateľ nepovoľuje ovládanie – hlasitosť len v ňom.",
+  sv_sp:"Hlasitosť Spotify sa mení v appke Spotify. Tu použi celkovú hlasitosť.", sv_failed:"Hlasitosť zdroja sa nepodarilo nastaviť", muted:"stlm.",
+  vol_failed:"Hlasitosť sa nepodarilo nastaviť", bt_vis_on:"Bluetooth je viditeľný", bt_vis_off:"Bluetooth je skrytý (spárované sa pripoja)",
+  failed:"Nepodarilo sa: {x}", ctl_failed:"Ovládanie zlyhalo",
+  confirm_restart:"Reštartovať audio služby? Prehrávanie sa na chvíľu preruší.",
+  restarting_audio:"Audio služby sa reštartujú…", confirm_reboot:"Naozaj reštartovať {name}? Bude nedostupné asi minútu.",
+  rebooting:"Reštartujem… stránka sa obnoví sama.",
+  g_general:"Všeobecné", g_sources:"Zdroje", g_ntfy:"Hlásenia do mobilu (ntfy)",
+  f_name:"Názov zariadenia", f_name_h:"Meno v AirPlay, Spotify aj Bluetooth (1–32 znakov).",
+  f_language:"Jazyk", f_language_h:"Webová stránka aj hlásenia do mobilu.",
+  f_limit:"Limit hlasitosti", f_limit_h:"Hlavná hlasitosť nepôjde vyššie.",
+  f_arb:"Hrá len jeden zdroj", f_arb_h:"Posledný spustený vyhráva, ostatné sa zastavia.",
+  f_arb_bt:"Bluetooth sa ráta až po", f_arb_bt_h:"Krátke zvuky z telefónu (notifikácie) nezastavia iný zdroj.",
+  f_idle:"Odpájať nečinný telefón", f_idle_h:"Telefón, ktorý sa pripojí sám (napr. po príchode domov) a nič nehrá, sa odpojí.",
+  f_idle_grace:"Bez zvuku po pripojení odpojiť o", f_idle_after:"Po skončení hrania odpojiť o", f_idle_after_h:"0 = nikdy.",
+  f_loud:"Loudness", f_loud_h:"Pri nízkej hlasitosti jemne pridá basy.",
+  f_range:"Rozsah hlasitosti", f_range_h:"Menej = jemnejší posúvač, viac = tichšie minimum.",
+  f_bitrate:"Kvalita", f_norm:"Vyrovnávať hlasitosť skladieb", f_initvol:"Počiatočná hlasitosť",
+  f_ntfy:"Posielať hlásenia", f_ntfy_h:"Appka ntfy (App Store / Google Play) → + → zadaj tému nižšie.",
+  f_topic:"Téma", f_topic_h:"Funguje ako heslo – nikomu ju nedávaj.", f_server:"Server",
+  f_n_boot:"Zariadenie sa spustilo", f_n_boot_h:"S výsledkom kontroly.", f_n_wifi:"Wi-Fi sa obnovila po výpadku",
+  f_n_power:"Podpätie (slabý zdroj)", f_n_service:"Pád služby", f_n_service_h:"Služba sa reštartuje sama, len dostaneš správu.",
+  ntfy_test:"Poslať test", ntfy_new:"Nová téma", ntfy_save_first:"Najprv ulož nastavenia, potom pošli test.",
+  ntfy_sent:"Test odoslaný – pozri appku ntfy.", ntfy_failed:"Test sa nepodaril: {x}",
+  saving:"Ukladám a aplikujem…", not_saved:"Neuložené: {x}", saved:"Uložené.", saved_changed:"Uložené. Zmenené: {x}.",
+  conn_error:"Chyba spojenia: {x}", settings_failed:"Nastavenia sa nepodarilo načítať",
+  about:"AirPi Receiver {v} · open source · bez záruky", coffee:"☕ Kúp mi kávu",
+ },
+};
+const LANG_NAMES = {en:"English", zh:"中文", es:"Español", de:"Deutsch", sk:"Slovenčina"};
+let LANG = ((navigator.language || "en").slice(0, 2).toLowerCase());
+if(!I18N[LANG]) LANG = "en";
+function t(k, a = {}){
+  const s = (I18N[LANG] && I18N[LANG][k]) ?? I18N.en[k] ?? k;
+  return s.replace(/\{(\w+)\}/g, (_, x) => a[x] ?? "");
+}
+function applyI18n(){
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-i]").forEach(el => el.textContent = t(el.dataset.i));
+  document.querySelectorAll("[data-ia]").forEach(el => el.setAttribute("aria-label", t(el.dataset.ia)));
+  $("lang").value = LANG;
+  if(!$("smsg").dataset.busy) smsg(t("save_hint"));
+}
+function setLang(l){
+  if(!I18N[l] || l === LANG) return;
+  LANG = l; applyI18n(); buildForm(); if(S0) fillForm(S0); if(last) render(last);
+}
+
+let volBusy = 0, last = null;
+async function api(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json","X-AirPi":"1"}, body:JSON.stringify(body||{})});
+  if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error || r.status);
+  return r.json();
+}
+function setPill(el, cls, text){ el.className = "pill " + (cls||""); el.textContent = text; }
+function srcState(s){
+  if(!s) return ["bad","?"];
+  if(s.service !== "active") return ["bad",t("not_running")];
+  if(s.state === "playing") return ["play",t("playing")];
+  if(s.state === "paused") return ["",t("paused")];
+  return ["",t("ready")];
+}
+function dur(sec){
+  const d=Math.floor(sec/86400), h=Math.floor(sec%86400/3600), m=Math.floor(sec%3600/60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+function sigText(dbm){
+  if(dbm==null) return "–";
+  const q = dbm >= -55 ? t("sig_great") : dbm >= -65 ? t("sig_good") : dbm >= -72 ? t("sig_fair") : t("sig_weak");
+  return `${dbm} dBm · ${q}`;
+}
+const num = (x, d) => ["sk","de","es"].includes(LANG) ? x.toFixed(d).replace(".", ",") : x.toFixed(d);
+const locale = () => ({en:"en-GB", zh:"zh-CN", es:"es-ES", de:"de-DE", sk:"sk-SK"})[LANG];
+const thr = list => list.map(k => t("thr_" + k)).join(", ");
+function render(d){
+  last = d;
+  document.body.classList.remove("offline");
+  const S = d.sources, sys = d.system;
+  if(d.name){ document.querySelector("h1").textContent = d.name; document.title = d.name; }
+  if(d.volume_limit) $("vol").max = d.volume_limit;
+  // header
+  const F = FEAT = d.features || FEAT;
+  const on = Object.keys(SRC).filter(k => F[k]).map(k => SRC[k]).join(" · ") || "–";
+  for(const [k, id] of [["airplay","ap"],["spotify","sp"],["bluetooth","bt"]]) $(id + "-row").hidden = !F[k];
+  $("btvis-row").hidden = !F.bluetooth;
+  document.querySelectorAll("details.grp").forEach(g => g.hidden = !grpOn(g.dataset.g));
+  const down = Object.entries(S).filter(([k,v]) => F[k] !== false && v.service !== "active").map(([k]) => SRC[k]);
+  const uvNow = sys.power && sys.power.now.includes("undervoltage");
+  $("hdot").className = "dot " + (down.length || uvNow ? "bad" : (sys.power && sys.power.since_boot.length ? "warn" : "ok"));
+  $("hstat").textContent = down.length ? t("hdr_down", {x: down.join(", ")}) : uvNow ? t("hdr_uv") :
+    d.now ? t("hdr_playing", {x: SRC[d.now.source]}) : t("hdr_ready", {x: on});
+  // now playing
+  const n = d.now;
+  if(n){
+    const art = n.cover ? `<img src="${esc(n.cover)}" alt="">` :
+      `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"><path d="M8 17V7l10-2v10"/><circle cx="6" cy="17" r="2.4"/><circle cx="16" cy="15" r="2.4"/></svg>`;
+    const who = n.client ? ` · ${esc(n.client)}` : "";
+    $("now").innerHTML = `<div class="art">${art}</div><div class="grow">
+      <span class="badge ${n.source}">${SRC[n.source]}${who}</span>
+      <div class="t">${esc(n.title) || esc(t("unknown_track"))}</div>
+      <div class="a">${esc([n.artist, n.album].filter(Boolean).join(" · "))}</div></div>`;
+  } else {
+    $("now").innerHTML = `<div class="idle-msg">${esc(t("idle", {name: d.name || "AirPi", x: on.replace(/ · /g, " / ")}))}</div>`;
+  }
+  $("btctrl").hidden = !((S.bluetooth.devices || []).some(x => x.connected && x.player));
+  // volume
+  renderSrcVols(d);
+  if(!volBusy && d.volume.percent != null){
+    $("vol").value = d.volume.percent; paintVol();
+  }
+  // sources
+  let [c,tx] = srcState(S.airplay); setPill($("ap-pill"), c, tx);
+  $("ap-sub").textContent = S.airplay.client ? t("from", {x: S.airplay.client}) : t("ap_sub");
+  [c,tx] = srcState(S.spotify); setPill($("sp-pill"), c, tx);
+  $("sp-sub").textContent = S.spotify.client ? t("from", {x: S.spotify.client}) : t("sp_sub");
+  [c,tx] = srcState(S.bluetooth); setPill($("bt-pill"), c, tx);
+  const devs = S.bluetooth.devices || [], con = devs.filter(x => x.connected);
+  $("bt-sub").textContent = con.length ? t("bt_connected", {x: con.map(x=>x.name).join(", ")}) :
+    devs.length ? t("bt_paired", {n: devs.length}) : t("bt_none");
+  $("btvis").checked = !!S.bluetooth.visible;
+  const st = S0 || {};
+  $("src-hint").textContent = st.arbiter_enabled === false ? t("src_hint_off") : t("src_hint", {s: st.bt_idle_grace || 30});
+  // system
+  const w = sys.wifi || {};
+  $("s-wifi").textContent = sys.wired ? t("wired") : w.connected ? `${w.ssid}${w.freq ? " · " + (w.freq > 4000 ? "5" : num(2.4, 1)) + " GHz" : ""}` : t("disconnected");
+  $("s-sig").textContent = sys.wired ? "–" : sigText(w.signal);
+  const p = sys.power;
+  $("s-pwr").textContent = !p ? "–" : p.uv_now ? t("pwr_uv") : p.now.length ? t("pwr_problem") : p.since_boot.length ? t("pwr_ok_was") : t("pwr_ok");
+  if(p){
+    const tm = ts => new Date(ts*1000).toLocaleTimeString(locale(), {hour:"2-digit", minute:"2-digit"});
+    $("s-uv").textContent = p.uv_count ? t("uv_list", {n: p.uv_count, t: tm(p.uv_last), s: p.uv_seconds})
+      : p.uv_before_monitor ? t("uv_before") : t("no");
+    const v = x => x != null ? num(x, 2) + " V" : "–";
+    $("s-cv").textContent = `${v(p.core_v)} / ${v(p.sdram_v)}`;
+    $("s-mhz").textContent = p.arm_mhz ? `${p.arm_mhz} MHz` : "–";
+    $("s-thr").textContent = p.now.length ? thr(p.now) : t("no_limits");
+  }
+  $("s-temp").textContent = sys.temp_c != null ? `${num(sys.temp_c, 1)} °C` : "–";
+  $("s-mem").textContent = sys.mem_avail_mb ? `${sys.mem_avail_mb} / ${sys.mem_total_mb} MB` : "–";
+  $("s-up").textContent = sys.uptime_s ? dur(sys.uptime_s) : "–";
+  let al = "";
+  if(p && p.now.length) al += `<div class="alert bad">${esc(t("al_uv_now", {x: thr(p.now)}))}</div>`;
+  else if(p && p.since_boot.includes("undervoltage")) al += `<div class="alert">${esc(t("al_uv_boot"))}</div>`;
+  if(d.wifi_service && Object.values(d.wifi_service).some(v => v !== "active")) al += `<div class="alert">${esc(t("al_wifi"))}</div>`;
+  if(d.arbiter_service && Object.values(d.arbiter_service).some(v => v !== "active")) al += `<div class="alert">${esc(t("al_arbiter"))}</div>`;
+  const g = d.guard;
+  const gp = g ? g.problems.map(x => { const i = x.indexOf(":"); return t("g_" + x.slice(0, i)) + x.slice(i); }) : [];
+  $("s-guard").textContent = !g ? t("g_off") : g.age > 180 ? t("g_stuck") : g.paused ? t("g_paused") :
+    gp.length ? t("g_fixing", {x: gp.join("; ")}) : t("g_ok");
+  const ga = g && g.actions.length ? g.actions[g.actions.length - 1] : null;
+  $("s-gact").textContent = ga ? new Date(ga.t*1000).toLocaleString(locale(), {day:"numeric", month:"numeric", hour:"2-digit", minute:"2-digit"}) + " – " + ga.what : t("none");
+  if(!g || g.age > 180) al += `<div class="alert">${esc(t("al_guard"))}</div>`;
+  $("alerts").innerHTML = al;
+  $("foot").textContent = t("foot", {host: sys.hostname, ip: sys.ip, t: new Date().toLocaleTimeString(locale())});
+  renderAbout(d);
+}
+// ---------------- footer: version, project link, coffee
+let aboutSig = "";
+function renderAbout(d){
+  const L = d.links || {}, sig = LANG + JSON.stringify(L) + d.version;
+  if(sig === aboutSig) return;
+  aboutSig = sig;
+  const ok = u => typeof u === "string" && /^https:\/\//.test(u) && !/CHANGE[-_]?ME|YOUR[-_]/i.test(u);
+  let h = esc(t("about", {v: d.version || ""}));
+  if(ok(L.repo)) h += ` · <a href="${esc(L.repo)}" target="_blank" rel="noopener">GitHub</a>`;
+  if(ok(L.support)) h += `<br><a class="coffee" href="${esc(L.support)}" target="_blank" rel="noopener">${esc(t("coffee"))}</a>`;
+  $("about").innerHTML = h;
+}
+// ---------------- per-source volume (phone / AirPlay / Spotify)
+const SRC_ICON = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>';
+const srcBusy = {};
+function srcRows(d){
+  const S = d.sources, rows = [];
+  const bt = S.bluetooth, btDev = (bt.devices || []).find(x => x.connected);  // disabled sources have no devices/state
+  if(btDev && bt.volume) rows.push({k:"bluetooth", t:"Bluetooth", who:btDev.name, v:bt.volume.percent, ctl:true, h:t("sv_bt")});
+  const ap = S.airplay;
+  if(ap.state === "playing" || ap.state === "paused") rows.push({k:"airplay", t:"AirPlay", who:ap.client || "", v:ap.volume, ctl:!!ap.remote,
+    h: ap.remote ? t("sv_ap") : t("sv_ap_no")});
+  const sp = S.spotify;
+  if(sp.state === "playing" || sp.state === "paused") rows.push({k:"spotify", t:"Spotify", who:sp.client || "", v:sp.volume, ctl:false, h:t("sv_sp")});
+  return rows;
+}
+function renderSrcVols(d){
+  const rows = srcRows(d), box = $("srcvols");
+  const sig = LANG + rows.map(r => r.k + r.ctl + r.who).join();
+  if(box.dataset.sig !== sig){
+    box.dataset.sig = sig;
+    box.innerHTML = rows.map(r => `<div class="srcvol"><div class="lbl">${esc(t("sv_title", {x: r.t}))}${r.who ? ` <small>– ${esc(r.who)}</small>` : ""}</div>
+      <div class="vol">${SRC_ICON}<input type="range" min="0" max="100" step="1" data-src="${r.k}" ${r.ctl ? "" : "disabled"} aria-label="${esc(t("sv_title", {x: r.t}))}"><output>–</output></div>
+      <div class="hint">${esc(r.h)}</div></div>`).join("");
+    box.querySelectorAll("input[data-src]").forEach(el => el.addEventListener("input", onSrcVol));
+  }
+  for(const r of rows){
+    const el = box.querySelector(`input[data-src="${r.k}"]`);
+    if(!el || srcBusy[r.k] || r.v == null) continue;
+    el.value = r.v; paintSrc(el);
+  }
+}
+function paintSrc(el){
+  el.style.setProperty("--p", el.value + "%");
+  el.nextElementSibling.textContent = el.value == 0 ? t("muted") : el.value + " %";
+}
+const srcTimer = {};
+function onSrcVol(e){
+  const el = e.target, k = el.dataset.src;
+  paintSrc(el); srcBusy[k] = Date.now();
+  clearTimeout(srcTimer[k]);
+  srcTimer[k] = setTimeout(async () => {
+    try {
+      const r = await api("/api/source-volume", {source:k, percent:+el.value});
+      if(r && r.ok === false) msg(r.error || t("sv_failed"));
+    } catch(err){ msg(t("sv_failed")); }
+    setTimeout(() => { srcBusy[k] = 0; }, 2000);
+  }, 150);
+}
+
+function paintVol(){
+  const v = $("vol").value;
+  $("vol").style.setProperty("--p", v + "%");
+  $("volv").textContent = v == 0 ? t("muted") : v + " %";
+}
+let volTimer;
+$("vol").addEventListener("input", () => {
+  paintVol(); volBusy = Date.now();
+  clearTimeout(volTimer);
+  volTimer = setTimeout(async () => {
+    try { await api("/api/volume", {percent: +$("vol").value}); } catch(e){ msg(t("vol_failed")); }
+    setTimeout(() => { volBusy = 0; }, 1500);
+  }, 120);
+});
+$("b-test").addEventListener("click", async () => {
+  const b = $("b-test"); b.disabled = true;
+  try {
+    const r = await api("/api/sound-test");
+    b.textContent = r.ok ? t("sound_test_playing") : (r.error || t("sound_test_failed"));
+  } catch(e){ b.textContent = t("sound_test_failed"); }
+  setTimeout(() => { b.disabled = false; b.textContent = t("sound_test"); }, 5000);
+});
+$("btvis").addEventListener("change", async e => {
+  try { await api("/api/bt/visible", {visible: e.target.checked}); msg(e.target.checked ? t("bt_vis_on") : t("bt_vis_off")); }
+  catch(err){ msg(t("failed", {x: err.message})); }
+});
+document.querySelectorAll("[data-bt]").forEach(b => b.addEventListener("click", async () => {
+  try { await api("/api/bt/control", {action: b.dataset.bt}); setTimeout(poll, 400); } catch(e){ msg(t("ctl_failed")); }
+}));
+$("b-restart").addEventListener("click", async () => {
+  if(!confirm(t("confirm_restart"))) return;
+  try { await api("/api/restart-audio"); msg(t("restarting_audio")); } catch(e){ msg(t("failed", {x: e.message})); }
+});
+$("b-reboot").addEventListener("click", async () => {
+  if(!confirm(t("confirm_reboot", {name: (last && last.name) || "AirPi"}))) return;
+  try { await api("/api/reboot"); msg(t("rebooting")); } catch(e){ msg(t("failed", {x: e.message})); }
+});
+$("lang").innerHTML = Object.entries(LANG_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+$("lang").addEventListener("change", async () => {
+  const l = $("lang").value;
+  setLang(l);
+  try { await saveSettings({language: l}); } catch(e){}
+});
+let msgT;
+function msg(x){ $("msg").textContent = x; clearTimeout(msgT); msgT = setTimeout(() => $("msg").textContent = "", 6000); }
+async function poll(){
+  try {
+    const r = await fetch("/api/status", {cache:"no-store"});
+    render(await r.json());
+  } catch(e){
+    document.body.classList.add("offline");
+    $("hdot").className = "dot bad"; $("hstat").textContent = t("offline");
+  }
+}
+// ---------------- settings
+// [group, key, type, label, hint, options]
+const FIELDS = [
+ ["g_general", "name", "text", "f_name", "f_name_h"],
+ ["g_general", "language", "sel", "f_language", "f_language_h", {opts:Object.entries(LANG_NAMES), str:true}],
+ ["g_general", "volume_limit", "num", "f_limit", "f_limit_h", {min:10,max:100,u:"%"}],
+ ["g_sources", "arbiter_enabled", "bool", "f_arb", "f_arb_h"],
+ ["g_sources", "arbiter_bt_min_seconds", "num", "f_arb_bt", "f_arb_bt_h", {min:1,max:15,u:"s"}],
+ ["Bluetooth", "bt_idle_enabled", "bool", "f_idle", "f_idle_h"],
+ ["Bluetooth", "bt_idle_grace", "num", "f_idle_grace", "", {min:10,max:600,u:"s"}],
+ ["Bluetooth", "bt_idle_after_play", "num", "f_idle_after", "f_idle_after_h", {min:0,max:120,u:"min",scale:60}],
+ ["AirPlay", "airplay_loudness", "bool", "f_loud", "f_loud_h"],
+ ["AirPlay", "airplay_volume_range_db", "num", "f_range", "f_range_h", {min:30,max:80,u:"dB"}],
+ ["Spotify", "spotify_bitrate", "sel", "f_bitrate", "", {opts:[[96,"96 kbps"],[160,"160 kbps"],[320,"320 kbps"]]}],
+ ["Spotify", "spotify_normalisation", "bool", "f_norm", ""],
+ ["Spotify", "spotify_initial_volume", "num", "f_initvol", "", {min:0,max:100,u:"%"}],
+ ["g_ntfy", "ntfy_enabled", "bool", "f_ntfy", "f_ntfy_h"],
+ ["g_ntfy", "ntfy_topic", "text", "f_topic", "f_topic_h"],
+ ["g_ntfy", "ntfy_server", "text", "f_server", ""],
+ ["g_ntfy", "notify_boot", "bool", "f_n_boot", "f_n_boot_h"],
+ ["g_ntfy", "notify_wifi", "bool", "f_n_wifi", ""],
+ ["g_ntfy", "notify_power", "bool", "f_n_power", ""],
+ ["g_ntfy", "notify_service", "bool", "f_n_service", "f_n_service_h"],
+];
+let S0 = null;
+let FEAT = {airplay:true, spotify:true, bluetooth:true};      // components chosen during installation
+const grpOn = g => { const k = {Bluetooth:"bluetooth", AirPlay:"airplay", Spotify:"spotify"}[g]; return !k || FEAT[k]; };
+function fieldHtml([g,k,ty,l,h,o={}]){
+  const small = h ? `<small>${esc(t(h))}</small>` : "", lab = esc(t(l));
+  if(ty === "bool") return `<label class="field"><span class="lbl">${lab}${small}</span><span class="switch"><input type="checkbox" data-k="${k}"><span></span></span></label>`;
+  if(ty === "text") return `<label class="field col"><span class="lbl">${lab}${small}</span><input type="text" data-k="${k}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+  if(ty === "sel") return `<label class="field"><span class="lbl">${lab}${small}</span><select data-k="${k}">${o.opts.map(([v,n])=>`<option value="${v}">${esc(n)}</option>`).join("")}</select></label>`;
+  return `<label class="field"><span class="lbl">${lab}${small}</span><span><input type="number" inputmode="numeric" data-k="${k}" min="${o.min}" max="${o.max}"><span class="unit">${o.u||""}</span></span></label>`;
+}
+function buildForm(){
+  const groups = [...new Set(FIELDS.map(f => f[0]))];
+  const open = [...document.querySelectorAll("details.grp[open]")].map(x => x.dataset.g);
+  $("sform").innerHTML = groups.map(g => `<details class="grp" data-g="${g}" ${open.includes(g) ? "open" : ""} ${grpOn(g) ? "" : "hidden"}><summary>${esc(t(g))}</summary>${
+    FIELDS.filter(f => f[0] === g).map(fieldHtml).join("")}${g === "g_ntfy" ?
+    `<div class="ntfy-btns"><button type="button" id="ntest">${esc(t("ntfy_test"))}</button><button type="button" id="ntopic">${esc(t("ntfy_new"))}</button></div>` : ""}</details>`).join("");
+  $("ntest").onclick = async () => {
+    if(changed().length){ smsg(t("ntfy_save_first")); return; }
+    $("ntest").disabled = true;
+    try { await api("/api/ntfy/test"); smsg(t("ntfy_sent")); }
+    catch(e){ smsg(t("ntfy_failed", {x: e.message}), true); }
+    $("ntest").disabled = false;
+  };
+  $("ntopic").onclick = () => {
+    const a = new Uint8Array(12); crypto.getRandomValues(a);
+    document.querySelector('[data-k="ntfy_topic"]').value = "airpi-" + [...a].map(x => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x % 56]).join("");
+    onEdit();
+  };
+}
+$("sform").addEventListener("input", onEdit);
+$("sform").addEventListener("change", onEdit);
+function readField(f){
+  const [g,k,ty,,,o={}] = f, el = document.querySelector(`[data-k="${k}"]`);
+  if(ty === "bool") return el.checked;
+  if(ty === "text") return el.value.trim();
+  if(ty === "sel") return o.str ? el.value : +el.value;
+  return Math.round((+el.value) * (o.scale||1));
+}
+function fillForm(s){
+  S0 = s;
+  for(const [g,k,ty,,,o={}] of FIELDS){
+    const el = document.querySelector(`[data-k="${k}"]`); if(!el || !(k in s)) continue;
+    if(ty === "bool") el.checked = !!s[k]; else if(ty === "num") el.value = Math.round(s[k] / (o.scale||1)); else el.value = s[k];
+  }
+  onEdit();
+}
+function changed(){ return S0 ? FIELDS.filter(f => document.querySelector(`[data-k="${f[1]}"]`) && readField(f) !== S0[f[1]]) : []; }
+function onEdit(){ const n = changed().length; $("ssave").disabled = !n; $("ssave").textContent = n ? t("save_n", {n}) : t("save"); }
+function smsg(x, err){ $("smsg").textContent = x; $("smsg").className = "hint" + (err ? " err" : ""); }
+async function saveSettings(body){
+  const r = await fetch("/api/settings", {method:"POST", headers:{"Content-Type":"application/json","X-AirPi":"1"}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if(j.ok){
+    const s = await (await fetch("/api/settings", {cache:"no-store"})).json();
+    if(s.language && s.language !== LANG) setLang(s.language);
+    fillForm(s); poll();
+  }
+  return j;
+}
+$("ssave").addEventListener("click", async () => {
+  const body = Object.fromEntries(changed().map(f => [f[1], readField(f)]));
+  const label = k => { const f = FIELDS.find(x => x[1] === k); return f ? t(f[3]) : k; };
+  $("ssave").disabled = true; $("smsg").dataset.busy = 1; smsg(t("saving"));
+  try {
+    const j = await saveSettings(body);
+    if(!j.ok){
+      smsg(t("not_saved", {x: Object.entries(j.errors||{}).map(([k,v]) => `${label(k)} – ${v}`).join("; ")}), true);
+      onEdit();
+    } else smsg(j.changed && j.changed.length ? t("saved_changed", {x: j.changed.join(", ")}) : t("saved"));
+  } catch(e){ smsg(t("conn_error", {x: e.message}), true); onEdit(); }
+  delete $("smsg").dataset.busy;
+});
+applyI18n();
+buildForm();
+fetch("/api/settings", {cache:"no-store"}).then(r => r.json()).then(s => {
+  if(s.language && I18N[s.language]) setLang(s.language);
+  fillForm(s);
+}).catch(() => smsg(t("settings_failed"), true));
+
+poll();
+setInterval(() => { if(document.visibilityState === "visible") poll(); }, 2500);
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible") poll(); });
+</script>
+</body>
+</html>

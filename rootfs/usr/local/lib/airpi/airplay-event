@@ -1,0 +1,7 @@
+#!/bin/sh
+# AirPi Receiver: shairport-sync hook (run_this_before_play_begins / run_this_after_play_ends) -> state for the arbiter
+case "$1" in
+  start) printf 'playing\n' > /run/airpi/airplay.state ;;
+  *)     rm -f /run/airpi/airplay.state 2>/dev/null; printf 'idle\n' > /run/airpi/airplay.state ;;
+esac
+exit 0

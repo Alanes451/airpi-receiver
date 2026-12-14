@@ -1,0 +1,425 @@
+#!/usr/bin/python3 -I
+"""AirPi Receiver – guard (watchdog) for every function, 24/7 self-healing.
+
+Every 30 s it checks that everything really works (not just that a process exists) and escalates
+step by step when something is wrong: fix -> restart the service -> reload the driver -> (rarely) reboot.
+  * services (systemd) – a failed/stopped service is started again
+  * audio – stalled stream on the sound card (hw_ptr not moving) -> restart the service holding it; card missing
+  * AirPlay – shairport-sync listens on TCP 7000, nqptp on UDP 319
+  * network announcement (mDNS) – AirPlay and Spotify visible -> restart avahi, then the sources
+  * Bluetooth – adapter present and powered, bluealsa answers -> power on, restart, reload driver
+  * web page – answers within 8 s
+  * time (NTP), disk (read-only, low space), memory, temperature – fix or notify
+Only the components chosen during installation are checked (/var/lib/airpi/features.json).
+Reboot: only for a persisting critical problem, uptime > 15 min, at most once per 6 h
+(shared with the Wi-Fi watchdog). Notifications go through airpi-notify (ntfy, event "service").
+Maintenance: `sudo touch /run/airpi/guard-pause` -> for 1 h it only observes and does nothing.
+Status: /run/airpi/guard.json (shown on the web page)."""
+import glob, json, os, socket, subprocess, sys, time, urllib.request
+
+sys.path.insert(0, "/usr/local/lib/airpi")
+from common import FEATURE_UNITS, features  # noqa: E402
+from i18n import tr  # noqa: E402
+
+INTERVAL = 30
+STATE = "/run/airpi/guard.json"
+PAUSE = "/run/airpi/guard-pause"
+REBOOT_FILES = ("/var/lib/airpi/last-guard-reboot", "/var/lib/airpi/last-wifi-reboot")
+REBOOT_GAP = 6 * 3600
+HOST = socket.gethostname()
+FEAT = features()
+
+UNITS = ["avahi-daemon", "airpi-web", "airpi-arbiter", "airpi-wifi-watchdog", "NetworkManager", "systemd-timesyncd"]
+for _k, _units in FEATURE_UNITS.items():
+    if FEAT[_k]:
+        UNITS += _units
+AUDIO_UNITS = {"shairport-sync", "raspotify", "bluealsa-aplay", "bluealsa", "nqptp"}
+
+actions = []          # recent actions (for the web page)
+notified = {}         # key -> time of the last notification
+
+
+# ---------------------------------------------------------------- helpers
+def log(*a):
+    print(*a, flush=True)
+
+
+def sh(cmd, timeout=10):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout
+    except Exception as e:
+        return 999, str(e)
+
+
+def uptime():
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
+
+
+def paused():
+    try:
+        st = os.stat(PAUSE)
+        return st.st_uid == 0 and time.time() - st.st_mtime < 3600    # only root can pause the guard
+    except OSError:
+        return False
+
+
+def sd_notify(msg):
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return
+    if addr.startswith("@"):
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(msg.encode(), addr)
+    except OSError:
+        pass
+
+
+def notify(key, title, msg, prio="3", tags="wrench", every=600):
+    if time.time() - notified.get(key, 0) < every:
+        return
+    notified[key] = time.time()
+    try:
+        subprocess.Popen(["/usr/local/bin/airpi-notify", "service", title, msg, prio, tags],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def act(desc, cmds, notify_key=None):
+    """Run a repair action (list of commands), record it and send a notification."""
+    if paused():
+        log(f"[maintenance] skipped: {desc}")
+        return
+    log(f"ACTION: {desc}")
+    for c in cmds:
+        rc, out = sh(c, timeout=90)
+        if rc != 0:
+            log(f"  {' '.join(c)} -> {rc} {out.strip()[-200:]}")
+    actions.append({"t": time.time(), "what": desc})
+    del actions[:-20]
+    notify(notify_key or desc, tr("fixed_title"), desc)
+
+
+def restart(*units):
+    return [["systemctl", "reset-failed", *units], ["systemctl", "restart", *units]]
+
+
+def network_up():
+    rc, out = sh(["ip", "-4", "route", "show", "default"], 5)
+    return rc == 0 and "default" in out
+
+
+def maybe_reboot(reason):
+    if paused():
+        log(f"[maintenance] reboot skipped: {reason}")
+        return
+    if uptime() < 900:
+        return
+    last = 0.0
+    for f in REBOOT_FILES:
+        try:
+            last = max(last, os.stat(f).st_mtime)
+        except OSError:
+            pass
+    if time.time() - last < REBOOT_GAP:
+        notify("reboot-blocked:" + reason, tr("persists_title"), tr("rebooted_recently", reason=reason),
+               prio="4", tags="warning", every=3600)
+        return
+    log(f"REBOOTING: {reason}")
+    os.makedirs(os.path.dirname(REBOOT_FILES[0]), exist_ok=True)
+    with open(REBOOT_FILES[0], "w") as f:
+        f.write(f"{time.ctime()} {reason}\n")
+    sh(["/usr/local/bin/airpi-notify", "service", tr("rebooting_title"), tr("guard_reason", reason=reason),
+        "5", "rotating_light"], 20)
+    os.sync()
+    rc, _ = sh(["systemctl", "reboot"], 30)
+    if rc != 0:
+        sh(["/sbin/reboot", "-f"], 30)
+
+
+# ---------------------------------------------------------------- checks (each returns (ok, detail))
+unit_bad = {}
+
+
+def check_units():
+    bad = []
+    for u in UNITS:
+        rc, out = sh(["systemctl", "is-active", u], 5)
+        st = out.strip()
+        if rc == 999:
+            return False, tr("systemctl_dead")
+        if st in ("active", "reloading"):
+            unit_bad.pop(u, None)
+            continue
+        n = unit_bad[u] = unit_bad.get(u, 0) + 1
+        bad.append(f"{u}: {st}")
+        if (st in ("failed", "inactive") and n >= 2) or (st in ("activating", "deactivating") and n >= 6):
+            act(tr("svc_restart", u=u, st=st), restart(u), "unit:" + u)
+            unit_bad[u] = 0
+    return not bad, ", ".join(bad) or tr("all_running")
+
+
+def _owner_unit(tid):
+    for t in glob.glob(f"/proc/[0-9]*/task/{tid}"):
+        pid = t.split("/")[2]
+        try:
+            with open(f"/proc/{pid}/cgroup") as f:
+                cg = f.read()
+        except OSError:
+            return None
+        for u in AUDIO_UNITS:
+            if f"/{u}.service" in cg:
+                return u
+        return None
+    return None
+
+
+def _streams():
+    out = {}
+    for st in glob.glob("/proc/asound/Headphones/pcm0p/sub*/status"):
+        try:
+            with open(st) as f:
+                txt = f.read()
+        except OSError:
+            continue
+        if "state: RUNNING" not in txt:
+            continue
+        kv = {k.strip(): v.strip() for k, v in (l.split(":", 1) for l in txt.splitlines() if ":" in l)}
+        if kv.get("hw_ptr"):
+            out[st] = (kv.get("owner_pid", ""), kv["hw_ptr"])
+    return out
+
+
+stall_count = {}
+
+
+def check_systemd():
+    rc, out = sh(["systemctl", "is-system-running"], 20)
+    if rc == 999:
+        return False, tr("systemd_dead")
+    return True, out.strip()
+
+
+card_seen = False     # the sound card existed during this boot (only then a missing card is worth a reboot)
+
+
+def check_audio():
+    global card_seen
+    if not os.path.exists("/proc/asound/Headphones"):
+        return False, tr("card_missing")
+    card_seen = True
+    a = _streams()
+    time.sleep(1.5)
+    b = _streams()
+    stalled = [owner for k, (owner, ptr) in a.items() if k in b and b[k] == (owner, ptr)]
+    for k in list(stall_count):
+        if k not in stalled:
+            del stall_count[k]
+    msgs = []
+    for owner in stalled:
+        n = stall_count[owner] = stall_count.get(owner, 0) + 1
+        unit = _owner_unit(owner)
+        msgs.append(tr("stalled_stream", x=unit or "pid " + owner))
+        if n >= 2 and unit:
+            act(tr("stalled_restart", u=unit), restart(unit), "stall:" + unit)
+            stall_count[owner] = 0
+    return not stalled, "; ".join(msgs) or tr("streams_running", n=len(b))
+
+
+def check_airplay():
+    rc1, o1 = sh(["ss", "-Hltn", "sport = :7000"], 5)
+    rc2, o2 = sh(["ss", "-Hlun", "sport = :319"], 5)
+    missing = [n for n, o in (("shairport-sync :7000", o1), ("nqptp :319", o2)) if not o.strip()]
+    if missing:
+        return False, tr("not_listening", x=", ".join(missing))
+    return True, tr("listening")
+
+
+MDNS = [(svc, label) for svc, label, feat in (("_raop._tcp", "AirPlay", "airplay"),
+                                               ("_spotify-connect._tcp", "Spotify", "spotify")) if FEAT[feat]]
+
+
+def check_mdns():
+    if not network_up():
+        return True, tr("no_network")
+    missing = []
+    for svc, label in MDNS:
+        rc, out = sh(["avahi-browse", "-rptk", svc], 10)
+        if not any(l.startswith("=") and f";{HOST}.local;" in l for l in out.splitlines()):
+            missing.append(label)
+    if missing:
+        return False, tr("not_visible", x=", ".join(missing))
+    return True, tr("visible")
+
+
+def check_bluetooth():
+    if not os.path.exists("/sys/class/bluetooth/hci0"):
+        return False, tr("hci_missing")
+    rc, out = sh(["busctl", "get-property", "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", "Powered"], 5)
+    if rc != 0:
+        return False, tr("bluetoothd_dead")
+    if "true" not in out:
+        return False, tr("adapter_off")
+    rc, _ = sh(["bluealsa-cli", "-q", "status"], 5)
+    if rc != 0:
+        return False, tr("bluealsa_dead")
+    return True, tr("bt_on")
+
+
+def check_web():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1/api/status", timeout=8) as r:
+            return r.status == 200, f"HTTP {r.status}"
+    except Exception as e:
+        return False, tr("no_answer", x=e.__class__.__name__)
+
+
+def check_time():
+    if uptime() < 900 or not network_up():
+        return True, tr("waiting")
+    rc, out = sh(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], 5)
+    synced = out.strip() == "yes"
+    return synced, tr("synced") if synced else tr("not_synced")
+
+
+def check_disk():
+    rc, out = sh(["findmnt", "-no", "OPTIONS", "/"], 5)
+    if out.split(",")[0].strip() == "ro":
+        return False, tr("disk_ro")
+    st = os.statvfs("/")
+    free = st.f_bavail * st.f_frsize // 2**20
+    if free < 300:
+        return False, tr("disk_low", n=free)
+    return True, tr("disk_free", n=free)
+
+
+def check_memory():
+    mem = {}
+    with open("/proc/meminfo") as f:
+        for l in f:
+            k, v = l.split(":", 1)
+            mem[k] = int(v.split()[0])
+    avail = mem.get("MemAvailable", 0) // 1024
+    return avail >= 50, tr("ram", n=avail)
+
+
+def check_temp():
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as f:
+            t = int(f.read()) / 1000
+    except OSError:
+        return True, "?"
+    return t < 80, f"{t:.0f} °C"
+
+
+def bt_fix_power():
+    return [["rfkill", "unblock", "bluetooth"],
+            ["busctl", "set-property", "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", "Powered", "b", "true"]]
+
+
+def bt_reload_driver():
+    return [["systemctl", "stop", "bluealsa-aplay", "bluealsa", "bluetooth"],
+            ["modprobe", "-r", "hci_uart"], ["sleep", "2"], ["modprobe", "hci_uart"], ["sleep", "3"],
+            ["rfkill", "unblock", "bluetooth"],
+            ["systemctl", "start", "bluetooth", "bluealsa", "bluealsa-aplay", "airpi-bt-agent", "airpi-bt-idle"]]
+
+
+def disk_cleanup():
+    return [["journalctl", "--vacuum-size=32M"], ["apt-get", "clean"]]
+
+
+AUDIO_ALL = [u for u in ("nqptp", "shairport-sync", "raspotify", "bluealsa", "bluealsa-aplay") if u in UNITS]
+MDNS_UNITS = [u for u in ("shairport-sync", "raspotify") if u in UNITS]
+
+# key: (function, every N cycles, [(after N failures, description, commands | "reboot" | "notify")])
+# Keys are stable identifiers – the web page translates them.
+CHECKS = {
+    "system": (check_systemd, 1, [(10, tr("s_sys"), "reboot")]),
+    "services": (check_units, 1, []),
+    "audio": (check_audio, 1, [(6, tr("s_card"), "reboot-if-card-seen")]),
+    "airplay": (check_airplay, 1, [
+        (2, tr("s_ap1"), restart("nqptp", "shairport-sync")),
+        (8, tr("s_ap2"), restart(*AUDIO_ALL)),
+        (40, tr("s_ap3"), "reboot")]),
+    "mdns": (check_mdns, 2, [
+        (3, tr("s_md1"), restart("avahi-daemon")),
+        (5, tr("s_md2"), restart("avahi-daemon", *MDNS_UNITS)),
+        (20, tr("s_md3"), "reboot")]),
+    "bluetooth": (check_bluetooth, 1, [
+        (2, tr("s_bt1"), bt_fix_power()),
+        (4, tr("s_bt2"), restart("bluetooth", "bluealsa", "bluealsa-aplay")),
+        (8, tr("s_bt3"), bt_reload_driver()),
+        (40, tr("s_bt4"), "reboot")]),
+    "web": (check_web, 1, [(2, tr("s_web"), restart("airpi-web"))]),
+    "time": (check_time, 4, [(2, tr("s_time"), restart("systemd-timesyncd"))]),
+    "disk": (check_disk, 4, [
+        (1, tr("s_disk1"), disk_cleanup()),
+        (10, tr("s_disk2"), "reboot")]),
+    "memory": (check_memory, 1, [(4, tr("s_ram"), "notify")]),
+    "temperature": (check_temp, 2, [(2, tr("s_temp"), "notify")]),
+}
+if not FEAT["airplay"]:
+    del CHECKS["airplay"]
+if not FEAT["bluetooth"]:
+    del CHECKS["bluetooth"]
+if not MDNS:
+    del CHECKS["mdns"]
+
+
+def main():
+    fails = {k: 0 for k in CHECKS}
+    results = {}
+    log(f"guard running (checks every {INTERVAL} s; components: {', '.join(k for k, v in FEAT.items() if v) or 'none'})")
+    sd_notify("READY=1")
+    cycle = 0
+    while True:
+        cycle += 1
+        start = time.time()
+        warm = uptime() < 120 or cycle <= 2          # right after boot: only observe
+        for name, (fn, every, steps) in CHECKS.items():
+            if cycle % every and name in results:
+                continue
+            try:
+                ok, detail = fn() if not (warm and name == "services") else (True, tr("starting_waiting"))
+            except Exception as e:
+                ok, detail = True, f"check error: {e}"
+            prev = fails[name]
+            fails[name] = 0 if ok else prev + 1
+            results[name] = {"ok": ok, "detail": detail, "fails": fails[name]}
+            if ok and prev >= 2:
+                log(f"OK again: {name} ({detail})")
+            if ok or warm:
+                continue
+            for i, (n, desc, what) in enumerate(steps):
+                last = i == len(steps) - 1          # the last step repeats about every hour
+                if not (fails[name] == n or (last and fails[name] > n and (fails[name] - n) % 120 == 0)):
+                    continue
+                if what == "reboot-if-card-seen" and not card_seen:
+                    what = "notify"                  # no 3.5 mm jack on this Pi, or audio disabled: a reboot won't help
+                if what in ("reboot", "reboot-if-card-seen"):
+                    maybe_reboot(f"{desc}: {detail}")
+                elif what == "notify":
+                    notify("n:" + name, desc, detail, prio="4", tags="warning", every=3600)
+                else:
+                    act(f"{desc} ({detail})", what, "step:" + name)
+        try:
+            tmp = STATE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"time": time.time(), "paused": paused(), "checks": results, "actions": actions},
+                          f, ensure_ascii=False)
+            os.replace(tmp, STATE)
+        except OSError:
+            pass
+        if cycle % 30 == 1:
+            bad = [f"{k}: {v['detail']}" for k, v in results.items() if not v["ok"]]
+            log("status: " + ("all OK" if not bad else "; ".join(bad)))
+        sd_notify("WATCHDOG=1")
+        time.sleep(max(5, INTERVAL - (time.time() - start)))
+
+
+if __name__ == "__main__":
+    main()
