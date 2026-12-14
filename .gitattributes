@@ -1,3 +1,4 @@
-*.bat text eol=crlf
+# Windows batch files must keep CRLF in the repository itself (raw downloads, release zip)
+*.bat -text
 *.command text eol=lf
 *.sh text eol=lf
