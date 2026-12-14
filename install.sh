@@ -236,6 +236,7 @@ if { [ $DETACH = 1 ] || [ $WIZARD = 1 ]; } && [ -z "${AIRPI_DETACHED:-}" ] && [ 
   [ -n "$NEW_HOSTNAME" ] && CHILD+=(--hostname "$NEW_HOSTNAME")
   [ $FORCE = 1 ] && CHILD+=(--force)
   systemd-run --quiet --unit=airpi-install --collect --setenv=AIRPI_DETACHED=1 --setenv=AIRPI_COLOR=1 \
+    --setenv=SUDO_UID="${SUDO_UID:-}" --setenv=SUDO_USER="${SUDO_USER:-}" \
     -p StandardOutput=truncate:$LOG -p StandardError=inherit bash "$D/install.sh" "${CHILD[@]}" \
     || die "Could not start the installation."
   echo "The installation runs in the background – if this window closes, it continues. Log: $LOG"

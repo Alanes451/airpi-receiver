@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 static void touch(const char *p) {
-    int fd = open(p, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC, 0644);
+    int fd = open(p, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (fd >= 0) { futimens(fd, NULL); close(fd); }
 }
 static double now(void) {

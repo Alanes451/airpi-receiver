@@ -3,7 +3,7 @@
 Usage: airpi-notify EVENT TITLE MESSAGE [priority 1-5] [tags]
 EVENT: boot | wifi | power | service | test   (test is sent even when notifications are off)
 Settings: /etc/default/airpi (NTFY_*, NOTIFY_*), change them in the web UI."""
-import re, socket, subprocess, sys, time, urllib.parse, urllib.request
+import ipaddress, re, socket, subprocess, sys, time, urllib.parse, urllib.request
 
 
 def conf():
@@ -33,6 +33,9 @@ def main(argv):
     if not topic:
         print("NTFY_TOPIC is not set")
         return 1
+    if not server_allowed(url):
+        print("ntfy server refused: it points to this device or a link-local address")
+        return 1
     ip = (subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split() or [""])[0]
     q = {"title": f'{c.get("AIRPI_NAME", "AirPi")}: {title}', "priority": prio, "tags": tags}
     if ip:
@@ -49,6 +52,22 @@ def main(argv):
             time.sleep(5)
     print(f"sending failed: {err}")
     return 1
+
+
+def server_allowed(url):
+    """Refuse servers that resolve to this device (127.x, ::1, 0.0.0.0) or link-local addresses –
+    names like 127.1 or localtest.me would otherwise get past a simple check of the setting."""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return True                       # can't resolve now: the request will simply fail
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            return False
+    return True
 
 
 if __name__ == "__main__":
