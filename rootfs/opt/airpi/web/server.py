@@ -75,7 +75,11 @@ def _meta(t, c, data):
                 if airplay.get("state") == "playing":
                     airplay["state"] = "paused"
             elif c in ("pend", "aend"):
-                airplay.update(state="idle", title="", artist="", album="", client="", dacp_id="", active_remote="")
+                airplay.update(state="idle", title="", artist="", album="", client="", dacp_id="", active_remote="",
+                               client_ip="")
+            elif c == "clip":                      # sender's IP address
+                airplay["client_ip"] = _norm_ip(txt)
+                return
             elif c == "snam":
                 airplay["client"] = txt
             elif c == "daid":                      # sender's DACP ID (remote control)
@@ -223,42 +227,59 @@ def bt_set_volume(pct):
 _dacp_cache = {}
 
 
-def _dacp_addr(dacp_id):
-    """Finds the AirPlay sender's remote control service (mDNS _dacp._tcp "iTunes_Ctrl_<ID>")."""
-    hit = _dacp_cache.get(dacp_id)
+def _norm_ip(a):
+    """'[fe80::1%wlan0]' / '::ffff:192.0.2.5' / '192.0.2.5' -> comparable address string ('' if not an IP)."""
+    a = a.strip().strip("[]").split("%")[0]
+    try:
+        ip = ipaddress.ip_address(a)
+    except ValueError:
+        return ""
+    return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+
+def _dacp_addr(dacp_id, client_ip):
+    """Finds the AirPlay sender's remote control service (mDNS _dacp._tcp "iTunes_Ctrl_<ID>").
+    Only an address of the sender that is actually playing (client_ip) is accepted – any device
+    on the network could announce a service with that name."""
+    key = (dacp_id, client_ip)
+    hit = _dacp_cache.get(key)
     if hit and time.time() - hit[2] < 300:
         return hit[:2]
     name = f"iTunes_Ctrl_{dacp_id}"
     best = None
     for line in run(["avahi-browse", "-rptk", "_dacp._tcp"], timeout=6).splitlines():
         f = line.split(";")
-        if len(f) > 8 and f[0] == "=" and f[3] == name:
+        if len(f) > 8 and f[0] == "=" and f[3] == name and client_ip and _norm_ip(f[7]) == client_ip:
             addr = f[7] if f[2] == "IPv4" else (f"[{f[7]}%{f[1]}]" if f[7].startswith("fe80") else f"[{f[7]}]")
-            if best is None or f[2] == "IPv4":
-                best = (addr, int(f[8]))
+            best = (addr, int(f[8]))
+            break
     if best:
-        _dacp_cache[dacp_id] = (*best, time.time())
+        _dacp_cache[key] = (*best, time.time())
     return best
 
 
 def airplay_set_volume(pct):
     import urllib.request
     with lock:
-        did, acre = airplay.get("dacp_id"), airplay.get("active_remote")
+        did, acre, client_ip = airplay.get("dacp_id"), airplay.get("active_remote"), airplay.get("client_ip", "")
     if not did or not acre:
         return {"ok": False, "error": "the AirPlay sender does not allow remote control"}
-    addr = _dacp_addr(did)
+    addr = _dacp_addr(did, client_ip)
     if not addr:
         return {"ok": False, "error": "the sender's remote control was not found on the network"}
     pct = max(0, min(100, int(pct)))
     db = -144.0 if pct == 0 else -30.0 + 30.0 * pct / 100
     req = urllib.request.Request(f"http://{addr[0]}:{addr[1]}/ctrl-int/1/setproperty?dmcp.device-volume={db:.2f}",
                                  headers={"Active-Remote": acre})
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
     try:
-        with urllib.request.urlopen(req, timeout=3) as r:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=3) as r:
             ok = 200 <= r.status < 300
     except Exception as e:
-        _dacp_cache.pop(did, None)
+        _dacp_cache.pop((did, client_ip), None)
         return {"ok": False, "error": f"the sender refused: {e}"[:200]}
     if ok:
         with lock:
@@ -508,7 +529,7 @@ def status():
     bt = bt_state() if FEAT["bluetooth"] else {"devices": []}
     bt["volume"] = bt_volume() if any(d["connected"] for d in bt["devices"]) else None
     ap["remote"] = bool(ap.get("dacp_id") and ap.get("active_remote"))
-    for k in ("dacp_id", "active_remote"):
+    for k in ("dacp_id", "active_remote", "client_ip"):
         ap.pop(k, None)
     sources = {"airplay": ap, "spotify": sp, "bluetooth": bt}
     for k in sources:
@@ -534,13 +555,14 @@ def status():
 
 
 # ---------------------------------------------------------------- HTTP
-# top-level domains that exist only in local networks (mDNS, router DNS): the page may be opened as
-# <hostname>.local, <hostname>.home.lan, … – names in public domains are refused (DNS rebinding)
-PRIVATE_TLDS = {"local", "lan", "home", "internal", "localdomain", "arpa", "intranet", "corp", "private"}
+# suffixes that can never be registered in public DNS (mDNS, router DNS): the page may be opened as
+# <hostname>.local, <hostname>.lan, <hostname>.home.arpa, … – any other name is refused (DNS rebinding)
+PRIVATE_SUFFIXES = ("local", "lan", "home", "internal", "localdomain", "home.arpa")
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "AirPi"
+    timeout = 15                    # a client that stops sending must not hold a thread forever
 
     def log_message(self, *a):
         pass
@@ -552,6 +574,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")                        # no clickjacking
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -570,9 +595,9 @@ class Handler(BaseHTTPRequestHandler):
             return True
         except ValueError:
             pass
-        name, labels = socket.gethostname().lower(), host.split(".")
-        return (host in ("localhost", name, name + ".fritz.box")
-                or (len(labels) > 1 and labels[0] == name and labels[-1] in PRIVATE_TLDS))
+        name = socket.gethostname().lower()
+        return (host in ("localhost", name)
+                or (host.startswith(name + ".") and any(host.endswith("." + s) for s in PRIVATE_SUFFIXES)))
 
     def do_GET(self):
         if not self._host_ok():
@@ -630,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
                 r = subprocess.run(["/usr/local/bin/airpi-notify", "test", tr("test_title", lg), tr("test_msg", lg),
                                     "3", "tada"],
                                    capture_output=True, text=True, timeout=60)
-                return self._send(200 if r.returncode == 0 else 502, {"ok": r.returncode == 0, "out": r.stdout.strip()})
+                return self._send(200 if r.returncode == 0 else 502, {"ok": r.returncode == 0})
             if self.path == "/api/reboot":
                 subprocess.Popen(["sudo", "-n", "/usr/bin/systemctl", "reboot"])
                 return self._send(200, {"ok": True})

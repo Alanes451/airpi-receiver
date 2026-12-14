@@ -6,7 +6,7 @@ Output: one line of JSON.
 
 Generated files (do not edit them by hand – the next save from the web UI overwrites them):
   /etc/default/airpi, /etc/shairport-sync.conf, the AirPi block in /etc/raspotify/conf, Name in /etc/bluetooth/main.conf"""
-import grp, json, math, os, re, secrets, subprocess, sys, tempfile
+import grp, ipaddress, json, math, os, re, secrets, subprocess, sys, tempfile
 
 sys.path.insert(0, "/usr/local/lib/airpi")
 from common import FEATURE_UNITS, features  # noqa: E402
@@ -42,9 +42,9 @@ TOPIC_RE = re.compile(r"^[A-Za-z0-9_\-]{8,64}$")
 
 def integer(lo, hi):
     def f(v):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= int(v) <= hi:
-            raise ValueError(f"must be a number {lo}–{hi}")
-        return int(v)
+        if type(v) is not int or not lo <= v <= hi:      # JSON whole numbers only (no 1.5, true, Infinity)
+            raise ValueError(f"must be a whole number {lo}–{hi}")
+        return v
     return f
 
 
@@ -62,9 +62,25 @@ def pattern(rx, msg):
     return f
 
 
+def server_url(v):
+    """ntfy server: http(s)://host[:port] – not this Pi itself (loopback) or link-local addresses."""
+    v = pattern(SERVER_RE, "server address, e.g. https://ntfy.sh")(v)
+    host = v.split("://", 1)[1].split(":")[0].lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        raise ValueError("server address must not point to this device")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            raise ValueError("server address must not point to this device")
+    except ValueError as e:
+        if "must not" in str(e):
+            raise
+    return v
+
+
 def choice(*opts):
     def f(v):
-        if v not in opts:
+        if v not in opts or type(v) is not type(opts[0]):   # 320.0 or true must not pass as 320 / 1
             raise ValueError(f"allowed: {opts}")
         return v
     return f
@@ -86,7 +102,7 @@ SCHEMA = {
     "spotify_normalisation": boolean,
     "spotify_initial_volume": integer(0, 100),
     "ntfy_enabled": boolean,
-    "ntfy_server": pattern(SERVER_RE, "server address, e.g. https://ntfy.sh"),
+    "ntfy_server": server_url,
     "ntfy_topic": pattern(TOPIC_RE, "topic: 8–64 characters A-Z a-z 0-9 _ -"),
     "notify_boot": boolean,
     "notify_wifi": boolean,

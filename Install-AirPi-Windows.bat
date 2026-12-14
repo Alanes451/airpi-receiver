@@ -28,7 +28,7 @@ echo.
 echo    Connecting... type the Raspberry Pi password when asked (twice: SSH and sudo).
 echo    The password is not shown while typing - that is normal.
 echo.
-ssh -t -o StrictHostKeyChecking=accept-new "%PIUSER%@%HOST%" "curl -fsSL https://raw.githubusercontent.com/Alanes451/airpi-receiver/main/install.sh -o /tmp/airpi-install.sh && sudo bash /tmp/airpi-install.sh"
+ssh -t -o StrictHostKeyChecking=accept-new "%PIUSER%@%HOST%" "T=$(mktemp -d) && curl -fsSL https://raw.githubusercontent.com/Alanes451/airpi-receiver/main/install.sh -o $T/install.sh && sudo bash $T/install.sh"
 echo.
 if errorlevel 1 (
   echo    Something went wrong - see the messages above. You can simply run this file again.

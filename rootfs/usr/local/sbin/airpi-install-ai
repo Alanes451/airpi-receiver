@@ -27,14 +27,17 @@ case "$what" in
     npm install -g --no-fund --no-audit @openai/codex >/dev/null || { echo "Codex installation failed."; exit 1; }
     ;;
   remove)
-    rm -f "$SUDOERS"; rm -rf "$W"; echo "AI helper workspace removed (Claude Code / Codex themselves stay installed)."; exit 0 ;;
+    rm -f "$SUDOERS"; sudo -u "$U" rm -rf -- "$W"; echo "AI helper workspace removed (Claude Code / Codex themselves stay installed)."; exit 0 ;;
   *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 # workspace with instructions (the instructions are updated, the owner's NOTES.md is kept)
-install -d -o "$U" -g "$(id -gn "$U")" "$W"
-for f in CLAUDE.md AGENTS.md; do install -o "$U" -g "$(id -gn "$U")" -m 0644 /opt/airpi/assistant/CLAUDE.md "$W/$f"; done
-[ -f "$W/NOTES.md" ] || { printf '# Notes – changes made with the AI helper\n\n' > "$W/NOTES.md"; chown "$U:" "$W/NOTES.md"; }
+# (done as the user, not as root: links planted in the user's home can't make root write elsewhere)
+sudo -u "$U" -H bash -c 'set -e; W="$1"
+  [ ! -L "$W" ] || { echo "$W is a symbolic link – remove it first."; exit 1; }
+  mkdir -p "$W"
+  for f in CLAUDE.md AGENTS.md; do rm -f "$W/$f"; cp /opt/airpi/assistant/CLAUDE.md "$W/$f"; chmod 0644 "$W/$f"; done
+  [ -e "$W/NOTES.md" ] || [ -L "$W/NOTES.md" ] || printf "# Notes – changes made with the AI helper\n\n" > "$W/NOTES.md"' _ "$W"
 # read logs without sudo
 usermod -aG systemd-journal,adm "$U" 2>/dev/null || true
 # a few safe AirPi commands without a password (no shells, no pagers)

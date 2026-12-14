@@ -236,8 +236,11 @@ všetkých služieb.
   Nikam sa nič neposiela okrem bežného sťahovania z GitHubu, Debianu a repozitára raspotify.
 - Žiadne účty: Spotify Connect ani AirPlay nepotrebujú prihlásenie na Pi, takže na ňom nie sú uložené žiadne prihlasovacie údaje.
 - Webová stránka **nemá heslo** a je určená len pre domácu sieť. Port 80 nesprístupňuj do internetu.
+  Otváraj ju cez IP adresu alebo `http://<názov>.local/` – iné mená odmietne (ochrana proti DNS rebinding)
+  a prijíma príkazy len zo svojej vlastnej stránky (ochrana proti CSRF).
 - Kým je zariadenie viditeľné cez Bluetooth, ktokoľvek v dosahu môže spárovať telefón a pustiť zvuk, ako pri každom
   Bluetooth reproduktore. Keď máš telefóny spárované, na webe vypni *Viditeľný pre nové BT zariadenia*.
+  Cez Bluetooth sa prijíma len zvuk – klávesnice, myši a Bluetooth sieť sú vypnuté.
 
 ## Upozornenie
 

@@ -6,7 +6,7 @@ M() { /usr/local/bin/airpi-msg "$@"; }
 up=$(cut -d. -f1 /proc/uptime)
 [ "$up" -lt 90 ] && sleep $((90 - up))
 out=$(/usr/local/bin/airpi-health 2>&1); rc=$?
-printf '%s\n' "$out" > /run/airpi/health-boot.txt
+t=$(mktemp /run/airpi/.health-XXXXXX) && printf '%s\n' "$out" > "$t" && chmod 0644 "$t" && mv -f "$t" /run/airpi/health-boot.txt
 echo "$out" | tail -n 12
 if [ $rc -eq 0 ]; then
   result="$(M boot_ok)"; prio=3; tag=white_check_mark

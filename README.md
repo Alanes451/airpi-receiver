@@ -239,8 +239,11 @@ configuration of all services.
   Debian and the raspotify repository.
 - No accounts: Spotify Connect and AirPlay work without logging in on the Pi, so there are no credentials stored on it.
 - The web page has **no password** and is meant for your home network only. Don't expose port 80 to the internet.
+  Open it by IP address or as `http://<name>.local/` – other names are refused (protection against DNS rebinding),
+  and it only accepts requests from its own page (CSRF protection).
 - While the device is visible over Bluetooth, anyone nearby can pair a phone and play audio, like with any Bluetooth
   speaker. Turn off *Visible to new Bluetooth devices* on the web page once your phones are paired.
+  Only audio is accepted over Bluetooth – keyboards, mice and Bluetooth networking are switched off.
 
 ## Disclaimer
 

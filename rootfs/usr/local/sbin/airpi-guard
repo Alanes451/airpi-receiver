@@ -15,7 +15,7 @@ Reboot: only for a persisting critical problem, uptime > 15 min, at most once pe
 (shared with the Wi-Fi watchdog). Notifications go through airpi-notify (ntfy, event "service").
 Maintenance: `sudo touch /run/airpi/guard-pause` -> for 1 h it only observes and does nothing.
 Status: /run/airpi/guard.json (shown on the web page)."""
-import glob, json, os, socket, subprocess, sys, time, urllib.request
+import glob, json, os, socket, subprocess, sys, tempfile, time, urllib.request
 
 sys.path.insert(0, "/usr/local/lib/airpi")
 from common import FEATURE_UNITS, features  # noqa: E402
@@ -406,9 +406,10 @@ def main():
                     notify("n:" + name, desc, detail, prio="4", tags="warning", every=3600)
                 else:
                     act(f"{desc} ({detail})", what, "step:" + name)
-        try:
-            tmp = STATE + ".tmp"
-            with open(tmp, "w") as f:
+        try:   # unique temp file: /run/airpi is shared, a fixed name could be pre-created by another user
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(STATE), prefix=".guard-")
+            with os.fdopen(fd, "w") as f:
+                os.fchmod(f.fileno(), 0o644)
                 json.dump({"time": time.time(), "paused": paused(), "checks": results, "actions": actions},
                           f, ensure_ascii=False)
             os.replace(tmp, STATE)

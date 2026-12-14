@@ -27,6 +27,11 @@ REPO_URL="https://github.com/Alanes451/airpi-receiver"
 SUPPORT_URL="https://buymeacoffee.com/alanes"
 NQPTP_VERSION="${NQPTP_VERSION:-1.2.9}"
 SHAIRPORT_VERSION="${SHAIRPORT_VERSION:-5.8.2}"
+# expected commits of the default versions (a moved tag is refused); read via ${!var}
+# shellcheck disable=SC2034
+NQPTP_SHA_1_2_9=ab8fb67483411640fd7f1e193889482f2421c37c
+# shellcheck disable=SC2034
+SHAIRPORT_SHA_5_8_2=28b969a4137090d59c7fc8c18c2e1665d6ef7822
 
 NAME=""; LANG_SET=""; COMPONENTS=""; AI=""; AI_USER="${SUDO_USER:-}"; NEW_HOSTNAME=""; YES=0; REBOOT=ask; FORCE=0; DETACH=0
 ARGS=("$@")
@@ -59,7 +64,15 @@ die()  { printf '\n%s✘ %s%s\n' "$R" "$*" "$N"; exit 1; }
 
 # ------------------------------------------------------------ bootstrap (when only this file was downloaded)
 D="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-if [ ! -d "$D/rootfs" ] || [ ! -f "$D/src/bt-meter.c" ]; then
+cd /                       # never run root commands (python3 imports) from a directory other users can write to
+# use the files next to this script only if nobody else could have put them there:
+# the folder must belong to root or to the user who ran sudo, and must not be writable by others
+src_ok() {
+  local own; own=$(stat -c %u "$1" 2>/dev/null) || return 1
+  { [ "$own" = 0 ] || [ "$own" = "${SUDO_UID:-0}" ]; } || return 1
+  [ -z "$(find "$1" -maxdepth 0 -perm -0002 2>/dev/null)" ]
+}
+if [ ! -d "$D/rootfs" ] || [ ! -f "$D/src/bt-meter.c" ] || ! src_ok "$D"; then
   echo "Downloading AirPi Receiver from $REPO_URL ..."
   command -v git >/dev/null || { apt-get update -qq && apt-get install -y -qq git; } >/dev/null
   T=$(mktemp -d /tmp/airpi-receiver.XXXXXX)
@@ -71,8 +84,8 @@ TSV="$D/i18n/installer.tsv"
 
 # ------------------------------------------------------------ translations (i18n/installer.tsv)
 # keep the previous choices when the installer is run again
-OLD_LANG=$(python3 -c 'import json;print(json.load(open("/var/lib/airpi/settings.json")).get("language",""))' 2>/dev/null || true)
-OLD_FEAT=$(python3 -c 'import json;d=json.load(open("/var/lib/airpi/features.json"));print(",".join(k for k in ("airplay","spotify","bluetooth") if d.get(k)))' 2>/dev/null || true)
+OLD_LANG=$(python3 -I -c 'import json;print(json.load(open("/var/lib/airpi/settings.json")).get("language",""))' 2>/dev/null || true)
+OLD_FEAT=$(python3 -I -c 'import json;d=json.load(open("/var/lib/airpi/features.json"));print(",".join(k for k in ("airplay","spotify","bluetooth") if d.get(k)))' 2>/dev/null || true)
 case "${LANG_SET:-${OLD_LANG:-}}" in en|zh|es|de|sk) LG="${LANG_SET:-$OLD_LANG}" ;; *) LG=en ;; esac
 [ -z "$LANG_SET" ] || [ "$LANG_SET" = "$LG" ] || die "--lang must be one of: en zh es de sk"
 lcol() { case "$LG" in zh) echo 3 ;; es) echo 4 ;; de) echo 5 ;; sk) echo 6 ;; *) echo 2 ;; esac; }
@@ -122,7 +135,7 @@ if [ $WIZARD = 1 ]; then
       done; echo "${out#,}"
     fi
   }
-  name_ok() { python3 -c 'import re, sys; sys.exit(0 if re.fullmatch(r"[\w .\x27()\-]{1,32}", sys.argv[1]) else 1)' "$1"; }
+  name_ok() { python3 -I -c 'import re, sys; sys.exit(0 if re.fullmatch(r"[\w .\x27()\-]{1,32}", sys.argv[1]) else 1)' "$1"; }
   bye() { clear 2>/dev/null >/dev/tty || true; echo "$(msg cancel)."; exit 1; }
 
   # 1. language
@@ -140,7 +153,7 @@ if [ $WIZARD = 1 ]; then
   ask_yesno "$(msg disclaimer)" "$(msg agree)" "$(msg cancel)" || bye
   # 3. name
   if [ -z "$NAME" ]; then
-    DEF=$(python3 -c 'import json;print(json.load(open("/var/lib/airpi/settings.json")).get("name","AirPi"))' 2>/dev/null || echo AirPi)
+    DEF=$(python3 -I -c 'import json;print(json.load(open("/var/lib/airpi/settings.json")).get("name","AirPi"))' 2>/dev/null || echo AirPi)
     while :; do
       NAME=$(ask_input "$(msg ask_name)" "$DEF") || bye
       name_ok "$NAME" && break
@@ -173,7 +186,7 @@ if [ "$AI" != none ]; then
   [ -n "$AI_USER" ] && [ "$AI_USER" != root ] && id "$AI_USER" >/dev/null 2>&1 \
     || die "--ai needs a normal user: add --user NAME (the user you log in with)"
 fi
-if [ -n "$NAME" ] && ! python3 -c 'import re, sys; sys.exit(0 if re.fullmatch(r"[\w .\x27()\-]{1,32}", sys.argv[1]) else 1)' "$NAME"; then
+if [ -n "$NAME" ] && ! python3 -I -c 'import re, sys; sys.exit(0 if re.fullmatch(r"[\w .\x27()\-]{1,32}", sys.argv[1]) else 1)' "$NAME"; then
   die "--name: 1–32 characters (letters, digits, space . ' ( ) -)"
 fi
 FEAT_LIST=$(for c in airplay spotify bluetooth; do if has $c; then msg "f_$c" | sed 's/ – .*//'; fi; done | paste -sd, - | sed 's/,/, /g')
@@ -189,7 +202,7 @@ fi
 done_text() {
   local ip name howto
   ip=$(hostname -I | awk '{print $1}')
-  name=$(python3 -c 'import json;print(json.load(open("/var/lib/airpi/settings.json")).get("name","AirPi"))' 2>/dev/null || echo AirPi)
+  name=$(python3 -I -c 'import json;print(json.load(open("/var/lib/airpi/settings.json")).get("name","AirPi"))' 2>/dev/null || echo AirPi)
   howto=$(for c in airplay spotify bluetooth; do if has $c; then msg "howto_$c" name="$name"; fi; done)
   [ "$AI" != none ] && howto="$howto
 $(msg ai_howto)"
@@ -320,6 +333,12 @@ else
       || die "Could not download nqptp $NQPTP_VERSION."
     git clone -q --depth 1 --branch "$SHAIRPORT_VERSION" https://github.com/mikebrady/shairport-sync.git $S/shairport-sync \
       || die "Could not download shairport-sync $SHAIRPORT_VERSION."
+    # the default versions must be exactly the commits we tested (a tag on GitHub could be moved)
+    for x in "nqptp NQPTP_SHA_${NQPTP_VERSION//./_}" "shairport-sync SHAIRPORT_SHA_${SHAIRPORT_VERSION//./_}"; do
+      read -r src var <<< "$x"; want="${!var:-}"
+      [ -z "$want" ] || [ "$(git -C "$S/$src" rev-parse HEAD)" = "$want" ] \
+        || die "$src: the downloaded source is not the expected version (security check) – try again later."
+    done
     ( cd $S/nqptp && autoreconf -fi && ./configure --with-systemd-startup && make -j"$J" && make install ) \
       > $S/nqptp.log 2>&1 || die "Building nqptp failed – see $S/nqptp.log"
     ok "nqptp built"
@@ -354,6 +373,10 @@ visudo -cqf "$T" || die "sudoers file failed validation"; rm -f "$T"
 while IFS= read -r -d '' f; do
   rel=${f#"$D/rootfs"}
   case "$rel" in
+    */__pycache__/*|*.pyc) continue ;;                         # leftovers, never installed
+    /etc/systemd/system/bluetooth.service.d/50-airpi-noinput.conf)
+      [ -x /usr/libexec/bluetooth/bluetoothd ] || continue      # the drop-in names this path
+      mode=0644 ;;
     /usr/local/sbin/*|/usr/local/bin/*) mode=0755 ;;
     /usr/local/lib/airpi/*.py) mode=0644 ;;
     /usr/local/lib/airpi/*) mode=0755 ;;
@@ -381,7 +404,7 @@ step "Configuration"
 # /var/lib/airpi belongs to root; the web page (user airpi) may only write to /var/lib/airpi/web
 chown root:root /var/lib/airpi; chmod 0755 /var/lib/airpi; chmod g-s /var/lib/airpi
 install -d -o airpi -g airpi -m 0755 /var/lib/airpi/web
-python3 - "$COMPONENTS" > /var/lib/airpi/features.json <<'PY'
+python3 -I - "$COMPONENTS" > /var/lib/airpi/features.json <<'PY'
 import json, sys
 sel = sys.argv[1].split(",")
 print(json.dumps({k: k in sel for k in ("airplay", "spotify", "bluetooth")}))
@@ -389,7 +412,7 @@ PY
 chmod 0644 /var/lib/airpi/features.json
 SET=/var/lib/airpi/settings.json
 [ -f $SET ] || echo '{}' > $SET
-python3 - "$SET" "$NAME" "$LG" <<'PY'
+python3 -I - "$SET" "$NAME" "$LG" <<'PY'
 import json, sys
 path, name, lang = sys.argv[1:4]
 s = json.load(open(path))
@@ -402,7 +425,7 @@ if has bluetooth; then
   # Bluetooth: speaker class, always discoverable/pairable, reconnect known devices, power on at boot
   BT=/etc/bluetooth/main.conf
   [ -f $BT.airpi-orig ] || cp $BT $BT.airpi-orig
-  python3 - "$BT" <<'PY'
+  python3 -I - "$BT" <<'PY'
 import re, sys
 path = sys.argv[1]
 want = {"General": {"Name": "AirPi", "Class": "0x240414", "DiscoverableTimeout": "0", "PairableTimeout": "0",

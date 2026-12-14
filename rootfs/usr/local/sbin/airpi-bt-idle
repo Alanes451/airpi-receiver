@@ -17,11 +17,14 @@ POLL = 2
 METER_HB, METER_SOUND = "/run/airpi/bt-meter", "/run/airpi/bt-sound"
 
 
-def _age(p):
+def _age(p, owners=(0,)):
+    """Seconds since the file was written; files in the shared /run/airpi count only if their
+    owner is the expected writer (bt-meter runs as root inside bluealsa-aplay)."""
     try:
-        return time.time() - os.stat(p).st_mtime
+        st = os.stat(p)
     except OSError:
         return 1e9
+    return time.time() - st.st_mtime if st.st_uid in owners else 1e9
 
 
 def bt_sounding():

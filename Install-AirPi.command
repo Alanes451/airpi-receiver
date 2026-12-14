@@ -243,7 +243,7 @@ if [ -n "$DIR" ]; then       # from the downloaded folder: copy it to the Pi
     || { dialog caution "$(msg install_fail)" "$(msg close)" >/dev/null; close_window; exit 1; }
   RUN="cd ~/airpi-receiver && sudo -S -p '' bash ./install.sh $ARGS"
 else                          # otherwise the Pi downloads it from GitHub
-  RUN="cd /tmp && { curl -fsSL $RAW/install.sh -o airpi-install.sh || wget -qO airpi-install.sh $RAW/install.sh; } && sudo -S -p '' bash ./airpi-install.sh $ARGS"
+  RUN="T=\$(mktemp -d) && cd \"\$T\" && { curl -fsSL $RAW/install.sh -o install.sh || wget -qO install.sh $RAW/install.sh; } && sudo -S -p '' bash ./install.sh $ARGS"
 fi
 printf '%s\n' "$PW" | sshc "$RUN"
 rc=$?
